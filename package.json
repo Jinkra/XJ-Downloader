@@ -1,6 +1,6 @@
 {
   "name": "jinkra-downloader",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "小金下载器 · 全网视频原画下载",
   "main": "src/main.cjs",
   "author": "Jinkra",

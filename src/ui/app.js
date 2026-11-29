@@ -476,14 +476,25 @@ function showUpdate(u) {
   $('appUpdateStatus').textContent = `发现新版本 v${u.version}`;
 }
 api.onUpdate(showUpdate);
-$('updLater').addEventListener('click', () => { $('updateMask').hidden = true; });
+$('updLater').addEventListener('click', () => { if (!updateBusy) $('updateMask').hidden = true; });
+let updateBusy = false;
 $('updGo').addEventListener('click', async () => {
+  if (updateBusy) return;
   const running = [...tasks.values()].some(ACTIVE);
   if (running && !confirm('还有任务正在下载，安装更新会中断它们。继续吗？')) return;
+  updateBusy = true;
   $('updGo').disabled = $('updLater').disabled = true;
+  $('updGo').classList.add('busy');
+  $('updGo').textContent = '下载中…';
   $('updProgress').hidden = false; $('updText').textContent = '正在准备…'; $('updBar').style.width = '3%';
   try { await api.installUpdate(); }
-  catch (error) { $('updText').textContent = clean(error.message); $('updGo').disabled = $('updLater').disabled = false; }
+  catch (error) {
+    updateBusy = false;
+    $('updText').textContent = clean(error.message);
+    $('updGo').classList.remove('busy');
+    $('updGo').textContent = pendingUpdate && pendingUpdate.installable ? '重试下载' : '前往下载';
+    $('updGo').disabled = $('updLater').disabled = false;
+  }
 });
 api.onUpdateProgress((p) => {
   const pct = p.total ? Math.min(100, (p.received / p.total) * 100) : 0;

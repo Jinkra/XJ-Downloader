@@ -263,6 +263,7 @@ const isBusy = () => parsing > 0 || [...tasks.values()].some((t) => t.status ===
 
 // Startup maintenance: refresh the engine silently, then look for a new app version.
 async function startupUpdates() {
+  appUpdate.cleanupStale().catch(() => {});
   engineUpdate.onStatus((s) => send('engine:status', s));
   await engineUpdate.run({ isBusy });
   if (!getSettings().autoCheckUpdate) return;

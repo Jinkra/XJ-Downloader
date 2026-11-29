@@ -423,6 +423,22 @@ internal sealed class DownloaderSetup : Form {
         }
     }
 
+    // Wait for the old app process to exit, then until its executable is writable again. NSIS cannot
+    // replace a file that a lingering child process still holds, which would leave the old version in place.
+    private static void WaitForExitAndUnlock(int pid, string executable) {
+        if (pid > 0) {
+            try { using (Process previous = Process.GetProcessById(pid)) previous.WaitForExit(20000); }
+            catch (ArgumentException) {} catch (Exception) {}
+        }
+        for (int attempt = 0; attempt < 60; attempt++) {
+            try {
+                using (new FileStream(executable, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) return;
+            } catch (IOException) { System.Threading.Thread.Sleep(250); }
+            catch (UnauthorizedAccessException) { System.Threading.Thread.Sleep(250); }
+            catch (Exception) { return; }
+        }
+    }
+
     private static void TryDelete(string file) {
         try { if (File.Exists(file)) File.Delete(file); } catch (IOException) {} catch (UnauthorizedAccessException) {}
     }
@@ -445,10 +461,21 @@ internal sealed class DownloaderSetup : Form {
             try { uninstallDirectory = ValidateDirectory(args[1], true); }
             catch { return 1; }
         }
-        if (args.Length == 1 && (args[0] == "--update" || args[0] == "--silent")) {
+        if (args.Length >= 1 && (args[0] == "--update" || args[0] == "--silent")) {
             try {
                 string location = Environment.GetEnvironmentVariable("JINKRA_SETUP_DIRECTORY") ?? DefaultDirectory();
-                Install(ValidateDirectory(location, args[0] == "--update"), null, false, false, args[0] == "--update");
+                string dir = ValidateDirectory(location, args[0] == "--update");
+                // Called by the running app during auto-update: wait for it to quit and release the files.
+                int waitIndex = Array.IndexOf(args, "--wait");
+                if (waitIndex >= 0 && waitIndex + 1 < args.Length) {
+                    int pid; int.TryParse(args[waitIndex + 1], out pid);
+                    WaitForExitAndUnlock(pid, Path.Combine(dir, ProductExe));
+                }
+                Install(dir, null, false, false, args[0] == "--update");
+                // Reopen the freshly installed app so the user lands back where they were.
+                if (Array.IndexOf(args, "--relaunch") >= 0) {
+                    try { Process.Start(new ProcessStartInfo(Path.Combine(dir, ProductExe)) { WorkingDirectory = dir, UseShellExecute = false }).Dispose(); } catch {}
+                }
                 return 0;
             } catch { return 1; }
         }

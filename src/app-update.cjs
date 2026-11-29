@@ -3,8 +3,9 @@
 const { app, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const { existsSync } = require('node:fs');
-const { mkdtemp, rm, writeFile } = require('node:fs/promises');
+const { mkdtemp, rm } = require('node:fs/promises');
 const os = require('node:os');
+const { readdir } = require('node:fs/promises');
 const path = require('node:path');
 const { REPO, manifestName, releaseFilename, verifiedManifest } = require('./update-manifest.cjs');
 const { readText, viaAllLines, downloadVerified, compareVersions } = require('./update-net.cjs');
@@ -57,21 +58,13 @@ async function install(report) {
     const setup = path.join(folder, releaseFilename(latest.version));
     await downloadVerified(`${RELEASES}/download/v${latest.version}/${releaseFilename(latest.version)}`, latest, setup, report);
     report({ stage: 'install', received: latest.size, total: latest.size, speed: 0 });
-    // A small PowerShell script waits for this process to exit, runs the silent update, then reopens the app.
-    const script = path.join(folder, 'apply.ps1');
-    const q = (s) => "'" + String(s).replace(/'/g, "''") + "'";
-    // The BOM makes Windows PowerShell 5 read the Chinese paths as UTF-8.
-    await writeFile(script, '\ufeff' + [
-      `Wait-Process -Id ${process.pid} -ErrorAction SilentlyContinue`,
-      `$env:JINKRA_SETUP_DIRECTORY = ${q(dir)}`,
-      `$p = Start-Process -FilePath ${q(setup)} -ArgumentList '--update' -Wait -PassThru`,
-      `Start-Process -FilePath ${q(path.join(dir, '小金下载器.exe'))}`,
-      `Start-Sleep -Seconds 3`,
-      `Remove-Item -LiteralPath ${q(folder)} -Recurse -Force -ErrorAction SilentlyContinue`,
-    ].join('\r\n') + '\r\n', 'utf8');
-    spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script],
-      { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-    setTimeout(() => app.exit(0), 600);
+    // The signed setup waits for this app to quit and release its files, installs silently, then relaunches.
+    // Doing it inside the compiled installer (not a PowerShell script) avoids quoting and file-lock races.
+    const child = spawn(setup, ['--update', '--wait', String(process.pid), '--relaunch'],
+      { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, JINKRA_SETUP_DIRECTORY: dir } });
+    child.on('error', () => {}); // if it never starts, the app stays installed and usable
+    child.unref();
+    setTimeout(() => app.exit(0), 800);
   } catch (error) {
     busy = false;
     await rm(folder, { recursive: true, force: true }).catch(() => {});
@@ -79,4 +72,12 @@ async function install(report) {
   }
 }
 
-module.exports = { check, install, current, releasesUrl: RELEASES };
+// Remove update download folders a previous run left in temp (the installer no longer deletes its own).
+async function cleanupStale() {
+  const tmp = os.tmpdir();
+  const names = await readdir(tmp).catch(() => []);
+  await Promise.all(names.filter((n) => /^xj-downloader-update-/.test(n))
+    .map((n) => rm(path.join(tmp, n), { recursive: true, force: true }).catch(() => {})));
+}
+
+module.exports = { check, install, current, releasesUrl: RELEASES, cleanupStale };
