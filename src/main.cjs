@@ -72,7 +72,7 @@ const parsed = new Map();        // parseId -> parsed info (keeps stream URLs ou
 const tasksFile = () => path.join(app.getPath('userData'), 'tasks.json');
 const publicTask = (t) => ({
   taskId: t.taskId, title: t.title, author: t.author, platform: t.platform, platformName: t.platformName, thumbnail: t.thumbnail,
-  label: t.label, status: t.status, phase: t.phase, downloaded: t.downloaded, total: t.total, speed: t.speed,
+  label: t.label, codec: t.choice?.codec || t.codec || '', status: t.status, phase: t.phase, downloaded: t.downloaded, total: t.total, speed: t.speed,
   file: t.file, error: t.error, createdAt: t.createdAt, url: t.url,
 });
 let saveTimer;
@@ -167,7 +167,7 @@ function registerIpc() {
     return {
       parseId, url: info.url, title: info.title, author: info.author, duration: info.duration, thumbnail: info.thumbnail,
       platform: info.platform, platformName: info.platformName, engine: info.engine, hint: info.hint || '',
-      choices: info.choices.map(({ id, label, detail, size, best, audio, images }) => ({ id, label, detail, size, best: !!best, audio: !!audio, images: !!images })),
+      choices: info.choices.map(({ id, label, detail, size, best, audio, images, codec }) => ({ id, label, detail, size, codec: codec || '', best: !!best, audio: !!audio, images: !!images })),
     };
   }
 

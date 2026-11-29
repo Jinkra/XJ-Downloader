@@ -172,6 +172,12 @@ function phaseText(t) {
   const eta = t.speed && t.total > t.downloaded ? '剩余 ' + clock((t.total - t.downloaded) / t.speed) : '';
   return ['下载中', pct, t.total ? `${size(t.downloaded)} / ${size(t.total)}` : size(t.downloaded), sp, eta].filter(Boolean).join(' · ');
 }
+// Free Microsoft Store codec extensions for files the built-in Windows player cannot open.
+const CODEC_HELP = {
+  AV1: ['AV1', 'https://apps.microsoft.com/detail/9mvzqvxjbq9v'],
+  VP9: ['VP9', 'https://apps.microsoft.com/detail/9n4d0msmp0pt'],
+  'H.265': ['HEVC', 'https://apps.microsoft.com/detail/9n4wgh0z6vhq'],
+};
 function taskHtml(t) {
   const actions = [];
   if (t.status === 'done') actions.push(['open', ICON.play, '打开'], ['reveal', ICON.folder, '在文件夹中显示']);
@@ -183,7 +189,8 @@ function taskHtml(t) {
   const thumb = t.thumbnail ? `<img src="${esc(t.thumbnail.replace(/^http:\/\//, 'https://'))}" alt="" referrerpolicy="no-referrer">` : '';
   return `<span class="tthumb">${thumb}${mark(t.platform)}</span>
     <div class="tmain"><div class="ttitle" title="${esc(t.title)}">${esc(t.title)}</div>
-      <div class="tmeta"><span>${esc(t.platformName)}</span><span>${esc(t.label)}</span><span class="state">${esc(phaseText(t))}</span></div>
+      <div class="tmeta"><span>${esc(t.platformName)}</span><span>${esc(t.label)}${t.codec ? ' · ' + esc(t.codec) : ''}</span><span class="state">${esc(phaseText(t))}</span>${
+        t.status === 'done' && CODEC_HELP[t.codec] ? `<button class="codec-help" data-help="${esc(t.codec)}" title="Windows 自带播放器需要免费的 ${CODEC_HELP[t.codec][0]} 视频扩展">播放不了？</button>` : ''}</div>
       <div class="bar${indeterminate ? ' indeterminate' : ''}"><i style="width:${indeterminate ? '' : pct + '%'}"></i></div></div>
     <div class="tactions">${actions.map(([a, svg, title]) => `<button class="icon${a === 'remove' || a === 'cancel' ? ' danger' : ''}" data-act="${a}" title="${title}" aria-label="${title}">${svg}</button>`).join('')}</div>`;
 }
@@ -240,6 +247,8 @@ api.onTask((t) => { tasks.set(t.taskId, t); render(); });
 document.querySelectorAll('input[name=tf]').forEach((r) => r.addEventListener('change', () => { filter = r.value; render(); }));
 
 document.addEventListener('click', async (e) => {
+  const help = e.target.closest('.codec-help');
+  if (help) { api.openExternal(CODEC_HELP[help.dataset.help][1]); toast(`已打开微软商店：安装免费的 ${CODEC_HELP[help.dataset.help][0]} 视频扩展后即可播放。也可以用 PotPlayer、VLC 等播放器直接打开。`); return; }
   const btn = e.target.closest('.task button[data-act]');
   if (!btn) return;
   const id = btn.closest('.task').dataset.id;
@@ -265,6 +274,7 @@ function renderSettings() {
   $('concurrency').value = String(settings.concurrency);
   $('subfolder').checked = settings.subfolderByPlatform;
   $('autoUpdate').checked = settings.autoCheckUpdate !== false;
+  $('compatCodec').checked = settings.codecMode !== 'efficient';
   document.querySelectorAll('input[name=proxy]').forEach((r) => { r.checked = r.value === settings.proxyMode; });
   $('proxyUrl').hidden = settings.proxyMode !== 'custom';
   $('proxyUrl').value = settings.proxyUrl || '';
@@ -280,6 +290,7 @@ $('chooseDir').addEventListener('click', async () => { settings = await api.choo
 $('concurrency').addEventListener('change', () => save({ concurrency: Number($('concurrency').value) }));
 $('subfolder').addEventListener('change', () => save({ subfolderByPlatform: $('subfolder').checked }));
 $('autoUpdate').addEventListener('change', () => save({ autoCheckUpdate: $('autoUpdate').checked }));
+$('compatCodec').addEventListener('change', () => save({ codecMode: $('compatCodec').checked ? 'compatible' : 'efficient' }));
 document.querySelectorAll('input[name=proxy]').forEach((r) => r.addEventListener('change', () => save({ proxyMode: r.value })));
 $('proxyUrl').addEventListener('change', () => save({ proxyUrl: $('proxyUrl').value }));
 

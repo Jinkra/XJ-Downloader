@@ -26,8 +26,11 @@ function codecLabel({ h265, av1, codec } = {}) {
   return 'H.264';
 }
 
-// Sort video variants best first: resolution, then bitrate, then size.
-const byQuality = (a, b) => (b.height * b.width) - (a.height * a.width) || (b.bitrate || 0) - (a.bitrate || 0) || (b.size || 0) - (a.size || 0);
+// Sort video variants best first: resolution, then codec preference, then bitrate and size.
+const RANK = { compatible: { 'H.264': 0, 'H.265': 1, AV1: 3 }, efficient: { AV1: 0, 'H.265': 2, 'H.264': 3 } };
+const byQuality = (mode) => (a, b) => (b.height * b.width) - (a.height * a.width)
+  || (RANK[mode][codecLabel(a)] ?? 9) - (RANK[mode][codecLabel(b)] ?? 9)
+  || (b.bitrate || 0) - (a.bitrate || 0) || (b.size || 0) - (a.size || 0);
 
 // Build user-facing choices from a list of { urls, width, height, bitrate, size, h265, av1, label? } variants.
 function videoChoices(variants, headers, { extraFirst = [] } = {}) {
@@ -35,7 +38,7 @@ function videoChoices(variants, headers, { extraFirst = [] } = {}) {
   const seenUrl = new Set();
   const valid = variants.filter((v) => v.urls && v.urls.length).sort((a, b) => (b.trusted ? 1 : 0) - (a.trusted ? 1 : 0))
     .filter((v) => { const k = v.urls[0].split('?')[0]; if (seenUrl.has(k)) return false; seenUrl.add(k); return true; })
-    .sort(byQuality);
+    .sort(byQuality(require('../settings.cjs').getSettings().codecMode || 'compatible'));
   const choices = [...extraFirst];
   const seen = new Set(choices.map((c) => c.key));
   for (const v of valid) {
@@ -47,7 +50,7 @@ function videoChoices(variants, headers, { extraFirst = [] } = {}) {
       id: 'v' + choices.length, key, height: short,
       label: (choices.length === 0 ? '原画 · ' : '') + (resolutionLabel(v.width, v.height) || '默认画质'),
       detail: [codecLabel(v), v.bitrate ? `${Math.round(v.bitrate / 1000)} kbps` : '', v.note].filter(Boolean).join(' · '),
-      size: v.size || 0, best: choices.length === 0,
+      size: v.size || 0, best: choices.length === 0, codec: codecLabel(v),
       streams: [{ kind: 'av', urls: v.urls, ext: 'mp4' }], headers,
     });
   }

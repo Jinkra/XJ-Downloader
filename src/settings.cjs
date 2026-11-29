@@ -10,6 +10,7 @@ const defaults = () => ({
   concurrency: 3,
   subfolderByPlatform: false,
   autoCheckUpdate: true,
+  codecMode: 'compatible', // compatible | efficient
 });
 let current = null;
 
@@ -32,6 +33,7 @@ async function saveSettings(patch) {
   if (Number.isInteger(patch.concurrency)) next.concurrency = Math.min(6, Math.max(1, patch.concurrency));
   if (typeof patch.subfolderByPlatform === 'boolean') next.subfolderByPlatform = patch.subfolderByPlatform;
   if (typeof patch.autoCheckUpdate === 'boolean') next.autoCheckUpdate = patch.autoCheckUpdate;
+  if (['compatible', 'efficient'].includes(patch.codecMode)) next.codecMode = patch.codecMode;
   current = next;
   await applyProxy();
   await mkdir(path.dirname(file()), { recursive: true });

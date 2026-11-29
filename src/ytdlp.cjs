@@ -2,7 +2,7 @@
 const { spawn } = require('node:child_process');
 const { ensureYtdlp, jsRuntime, ffmpeg } = require('./tools.cjs');
 const { cookieFile } = require('./platforms.cjs');
-const { proxyFor } = require('./settings.cjs');
+const { proxyFor, getSettings } = require('./settings.cjs');
 const { resolutionLabel } = require('./quality.cjs');
 const fps = (f) => (f.fps > 30 ? ` ${Math.round(f.fps)}fps` : '');
 
@@ -78,39 +78,44 @@ const codecName = (c = '') => {
 };
 const sizeOf = (f) => f && (f.filesize || f.filesize_approx || 0);
 
-// Turn yt-dlp's format list into a few clear choices, best first.
-function buildChoices(info) {
+// Codec order inside one resolution. Compatible: plays in every Windows player out of the box.
+// Efficient: smallest files first (yt-dlp's own preference), may need codec extensions.
+const RANK = {
+  compatible: { 'H.264': 0, 'H.265': 1, VP9: 2, AV1: 3 },
+  efficient: { AV1: 0, VP9: 1, 'H.265': 2, 'H.264': 3 },
+};
+const rankOf = (mode, f) => RANK[mode][codecName(f.vcodec)] ?? 9;
+
+// Turn yt-dlp's format list into a few clear choices, best first. Each choice names exact
+// format IDs, so what is downloaded is exactly what the label says.
+function buildChoices(info, mode = 'compatible') {
   const formats = info.formats || [];
-  const video = formats.filter((f) => f.vcodec && f.vcodec !== 'none' && f.height);
+  const video = formats.filter((f) => f.vcodec && f.vcodec !== 'none' && f.height && f.format_id);
   const audio = formats.filter((f) => f.acodec && f.acodec !== 'none' && (!f.vcodec || f.vcodec === 'none'));
-  const bestAudio = audio.slice().sort((a, b) => (b.abr || b.tbr || 0) - (a.abr || a.tbr || 0))[0];
-  const picked = info.requested_formats || (info.format_id ? [info] : []);
-  const pickedVideo = picked.find((f) => f.vcodec && f.vcodec !== 'none');
+  // AAC first when compatibility matters (Opus in MP4 trips up some players).
+  const bestAudio = audio.slice().sort((a, b) => (mode === 'compatible' ? (codecName(a.acodec) === 'AAC' ? 0 : 1) - (codecName(b.acodec) === 'AAC' ? 0 : 1) : 0)
+    || (b.abr || b.tbr || 0) - (a.abr || a.tbr || 0))[0];
+  const pick = (list) => list.slice().sort((a, b) => (b.fps || 0) - (a.fps || 0) || rankOf(mode, a) - rankOf(mode, b) || (b.tbr || 0) - (a.tbr || 0))[0];
+  const muxed = (v) => v.acodec && v.acodec !== 'none';
+  const formatFor = (v) => (muxed(v) ? v.format_id : `${v.format_id}+${bestAudio ? bestAudio.format_id : 'ba'}/${v.format_id}+ba/${v.format_id}`);
+  const sizeFor = (v) => sizeOf(v) + (muxed(v) ? 0 : sizeOf(bestAudio));
+  const detailFor = (v) => [codecName(v.vcodec), muxed(v) ? codecName(v.acodec) : codecName(bestAudio?.acodec)].filter(Boolean).join(' + ');
   const choices = [];
-  if (pickedVideo || video.length) {
-    const v = pickedVideo || video[video.length - 1];
-    choices.push({
-      id: 'best', format: 'bv*+ba/b', best: true, height: v.height, label: `原画 · ${resolutionLabel(v.width, v.height)}${fps(v)}`,
-      detail: [codecName(v.vcodec), picked.length > 1 ? codecName(picked.find((f) => f !== v)?.acodec) : codecName(v.acodec)].filter(Boolean).join(' + '),
-      size: picked.reduce((s, f) => s + sizeOf(f), 0),
-    });
-  }
   const heights = [...new Set(video.map((f) => f.height))].sort((a, b) => b - a);
   for (const h of heights) {
-    if (choices[0] && h === choices[0].height) continue;
-    const candidates = video.filter((f) => f.height === h).sort((a, b) => (b.tbr || 0) - (a.tbr || 0));
-    const v = candidates[0];
-    const muxed = v.acodec && v.acodec !== 'none';
-    choices.push({ id: 'h' + h, format: `bv*[height=${h}]+ba/b[height=${h}]`, height: h, label: `${resolutionLabel(v.width, v.height)}${fps(v)}`,
-      detail: codecName(v.vcodec), size: sizeOf(v) + (muxed ? 0 : sizeOf(bestAudio)) });
+    const v = pick(video.filter((f) => f.height === h));
+    const first = !choices.length;
+    choices.push({ id: first ? 'best' : 'h' + h, best: first, format: formatFor(v), height: h, codec: codecName(v.vcodec),
+      label: `${first ? '原画 · ' : ''}${resolutionLabel(v.width, v.height)}${fps(v)}`, detail: detailFor(v), size: sizeFor(v) });
   }
-  if (video.some((f) => codecName(f.vcodec) === 'H.264') && choices[0] && choices[0].detail && !choices[0].detail.startsWith('H.264')) {
-    const best264 = video.filter((f) => codecName(f.vcodec) === 'H.264').sort((a, b) => b.height - a.height || (b.tbr || 0) - (a.tbr || 0))[0];
-    choices.splice(1, 0, { id: 'h264', format: 'bv*[vcodec^=avc]+ba[acodec^=mp4a]/bv*[vcodec^=avc]+ba/b', height: best264.height,
-      label: `兼容模式 · ${resolutionLabel(best264.width, best264.height)}`, detail: 'H.264，旧播放器也能播放', size: sizeOf(best264) + sizeOf(bestAudio) });
+  // When the top resolution only exists as AV1/VP9 (YouTube 4K), offer the best H.264 as well.
+  if (choices[0] && choices[0].codec !== 'H.264') {
+    const v264 = video.filter((f) => codecName(f.vcodec) === 'H.264').sort((a, b) => b.height - a.height || (b.fps || 0) - (a.fps || 0) || (b.tbr || 0) - (a.tbr || 0))[0];
+    if (v264) choices.splice(1, 0, { id: 'h264', format: formatFor(v264), height: v264.height, codec: 'H.264',
+      label: `兼容模式 · ${resolutionLabel(v264.width, v264.height)}`, detail: 'H.264，所有播放器都能播放', size: sizeFor(v264) });
   }
-  if (bestAudio) choices.push({ id: 'audio', format: 'ba/b', audio: true, label: '仅音频 · 原始音轨', detail: codecName(bestAudio.acodec), size: sizeOf(bestAudio) });
-  if (!choices.length) choices.push({ id: 'best', format: 'b', best: true, label: '默认画质', detail: '', size: sizeOf(info) });
+  if (bestAudio) choices.push({ id: 'audio', format: bestAudio.format_id + '/ba/b', audio: true, label: '仅音频 · 原始音轨', detail: codecName(bestAudio.acodec), size: sizeOf(bestAudio) });
+  if (!choices.length) choices.push({ id: 'best', format: 'bv*+ba/b', best: true, label: '默认画质', detail: '', size: sizeOf(info) });
   const audioChoice = choices.find((c) => c.audio);
   const list = choices.filter((c) => !c.audio).slice(0, 8);
   return audioChoice ? [...list, audioChoice] : list;
@@ -125,7 +130,7 @@ async function parse(url, platform) {
   return {
     engine: 'ytdlp', platform: platform.id, platformName: platform.name, url: info.webpage_url || url, id: info.id,
     title: info.title || info.id, author: info.uploader || info.channel || info.creator || '', duration: info.duration || 0,
-    thumbnail: (info.thumbnail || '').replace(/^http:\/\//, 'https://'), choices: buildChoices(info),
+    thumbnail: (info.thumbnail || '').replace(/^http:\/\//, 'https://'), choices: buildChoices(info, getSettings().codecMode),
   };
 }
 
