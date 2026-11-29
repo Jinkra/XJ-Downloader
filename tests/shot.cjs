@@ -11,6 +11,25 @@ module.exports = async function shot(win, dir, quit) {
   const log = (...a) => console.log('[shot]', ...a);
   try {
     await wait(1500);
+    if (process.env.XJ_SHOT_BATCH) {
+      // Batch mode: fill the batch page with the links from the file and run it.
+      const links = require('node:fs').readFileSync(process.env.XJ_SHOT_BATCH, 'utf8');
+      await js(`document.querySelector('.nav-item[data-view=batch]').click()`);
+      await js(`document.getElementById('batchText').value = ${JSON.stringify(links)}; document.getElementById('batchText').dispatchEvent(new Event('input')); document.getElementById('batchQuality').value = '1080';`);
+      await wait(500);
+      await save('7-batch-input');
+      await js(`document.getElementById('batchStart').click()`);
+      await wait(2500);
+      await save('8-batch-running');
+      for (let i = 0; i < 70 && await js('batch.running > 0'); i++) await wait(1000);
+      log('batch', await js(`batch.items.map((i) => i.state + ' ' + (i.note || '') + ' ' + i.url).join('\\n')`));
+      await save('9-batch-done');
+      await wait(4000);
+      await js(`document.querySelector('.nav-item[data-view=tasks]').click()`);
+      await wait(1000);
+      await save('10-batch-tasks');
+      return quit();
+    }
     await save('1-home');
     const link = process.env.XJ_SHOT_URL || 'https://www.bilibili.com/video/BV1uF7BzUE9j';
     await js(`document.getElementById('url').value = ${JSON.stringify(link)}; document.getElementById('url').dispatchEvent(new Event('input'));`);

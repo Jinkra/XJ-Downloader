@@ -19,6 +19,9 @@
       <button class="nav-item active" data-view="home" type="button">
         <svg viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg><span>解析下载</span>
       </button>
+      <button class="nav-item" data-view="batch" type="button">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="13" height="10" rx="2"/><path d="M8 18h11a2 2 0 0 0 2-2V8"/><path d="M8 21h8"/></svg><span>批量下载</span><b id="batchBadge" class="nav-badge" hidden></b>
+      </button>
       <button class="nav-item" data-view="tasks" type="button">
         <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>下载任务</span><b id="navBadge" class="nav-badge" hidden></b>
       </button>
@@ -102,6 +105,42 @@
       <section class="support">
         <div class="section-head bare"><h3>支持平台</h3><span class="muted small">也支持 yt-dlp 收录的 1800+ 网站</span></div>
         <ul id="platforms" class="platform-grid"></ul>
+      </section>
+    </section>
+
+    <!-- batch -->
+    <section class="view" data-view="batch" hidden>
+      <header class="page-head">
+        <div><h2>批量下载</h2><p class="muted">一次粘贴多个链接或分享文字，自动识别平台、逐个解析并加入下载。合集、播放列表会自动展开。</p></div>
+      </header>
+      <section class="card batch-input">
+        <textarea id="batchText" spellcheck="false" placeholder="每行一个链接，也可以直接粘贴一大段分享文字，例如：&#10;https://v.douyin.com/xxxx/&#10;https://www.bilibili.com/video/BV1xxxx&#10;https://www.youtube.com/playlist?list=xxxx"></textarea>
+        <div class="batch-detect" id="batchDetect"><span class="muted small">还没有识别到链接</span></div>
+        <div class="batch-bar">
+          <div class="batch-tools">
+            <button id="batchPaste" class="secondary" type="button">粘贴剪贴板</button>
+            <label class="secondary file-btn">导入文本<input id="batchFile" type="file" accept=".txt,.csv,.md,text/plain" hidden></label>
+            <button id="batchClear" class="secondary" type="button">清空</button>
+          </div>
+          <div class="batch-go">
+            <label class="quality-pick">画质
+              <select id="batchQuality">
+                <option value="best">原画（最高）</option>
+                <option value="2160">不超过 4K</option>
+                <option value="1080">不超过 1080p</option>
+                <option value="720">不超过 720p</option>
+                <option value="audio">仅音频</option>
+              </select>
+            </label>
+            <button id="batchStart" class="primary" type="button"><span>开始批量下载</span></button>
+          </div>
+        </div>
+      </section>
+      <section class="card batch-list-card" id="batchListCard" hidden>
+        <div class="section-head"><h3>批量队列 <span id="batchSummary" class="count"></span></h3>
+          <div class="batch-head-actions"><button id="batchRetry" class="link" type="button" hidden>重试失败</button><button id="batchStop" class="link" type="button" hidden>停止</button><button id="batchReset" class="link" type="button">清空队列</button></div></div>
+        <div class="activity-bar batch-progress"><i id="batchBar"></i></div>
+        <ul id="batchList" class="batch-list"></ul>
       </section>
     </section>
 

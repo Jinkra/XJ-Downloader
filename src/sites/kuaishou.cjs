@@ -9,9 +9,23 @@ function idFrom(url) {
   return m ? m[1] : '';
 }
 
-const EVALUATE = `(() => {
-  const s = window.__APOLLO_STATE__ || window.INIT_STATE || window.__INITIAL_STATE__;
-  try { return s ? JSON.parse(JSON.stringify(s)) : null; } catch (e) { return null; }
+// The page keeps Apollo's normalised cache: objects point at each other with {type:'id', id}.
+// Resolve those references in the page so the photo arrives with its full bitrate manifests.
+const evaluateFor = (id) => `(() => {
+  const s = window.__APOLLO_STATE__;
+  const c = s && (s.defaultClient || s);
+  if (!c) return null;
+  const seen = new Set();
+  const deref = (v, depth) => {
+    if (!v || typeof v !== 'object' || depth > 12) return v;
+    if (v.type === 'id' && typeof v.id === 'string' && c[v.id]) { if (seen.has(v.id)) return null; seen.add(v.id); const r = deref(c[v.id], depth + 1); seen.delete(v.id); return r; }
+    if (v.type === 'json' && v.json) return v.json;
+    if (Array.isArray(v)) return v.map((x) => deref(x, depth + 1));
+    const o = {}; for (const k of Object.keys(v)) o[k] = deref(v[k], depth + 1); return o;
+  };
+  const key = Object.keys(c).find((k) => k === 'VisionVideoDetailPhoto:' + ${JSON.stringify(id)}) || Object.keys(c).find((k) => /Photo:/.test(k) && k.endsWith(${JSON.stringify(id)}));
+  const author = Object.keys(c).filter((k) => /VisionVideoDetailAuthor:/.test(k)).map((k) => c[k])[0];
+  return key ? { photo: deref(c[key], 0), author: author && author.name } : null;
 })()`;
 
 const isPhoto = (id) => (o) => (o.id === id || o.photoId === id) && (o.photoUrl || o.manifest || o.mainMvUrls || o.photoH265Url || o.atlas || o.ext_params);
@@ -23,12 +37,15 @@ function unwrap(value) {
 
 function normalise(photo, apollo) {
   const variants = [];
-  const manifest = unwrap(photo.manifest) || unwrap(photo.manifestH265);
-  for (const set of manifest?.adaptationSet || []) {
-    for (const r of set.representation || []) {
-      variants.push({ urls: uniq([r.url, ...(r.backupUrl || [])]), width: r.width || 0, height: r.height || 0,
-        bitrate: (r.avgBitrate || r.maxBitrate || 0) * 1000, size: r.fileSize || 0,
-        h265: /hevc|265/i.test(r.codecs || set.codecs || ''), note: r.qualityLabel || '' });
+  // manifest holds the H.264 ladder, manifestH265 the HEVC one; offer both.
+  for (const [manifest, hevc] of [[unwrap(photo.manifest), false], [unwrap(photo.manifestH265), true]]) {
+    for (const set of manifest?.adaptationSet || []) {
+      for (const r of set.representation || []) {
+        if (!r || !r.url) continue;
+        variants.push({ urls: uniq([r.url, ...(r.backupUrl || [])]), width: r.width || 0, height: r.height || 0,
+          bitrate: (r.avgBitrate || r.maxBitrate || 0) * 1000, size: r.fileSize || 0, trusted: true,
+          h265: hevc || /hevc|hvc|265/i.test(r.codecs || set.codecs || ''), note: r.qualityLabel || '' });
+      }
     }
   }
   const fallback = [photo.photoUrl, photo.photoH265Url, ...(photo.mainMvUrls || []).map((m) => m.url)].filter(Boolean);
@@ -42,7 +59,7 @@ function normalise(photo, apollo) {
     if (c) choices.unshift(c);
   }
   if (!choices.length) throw new Error('没有找到可下载的视频地址。');
-  let author = photo.userName || '';
+  let author = photo.userName || apollo?.author || '';
   if (!author && apollo) {
     const authorObj = findDeep(apollo, (o) => o.__typename === 'VisionVideoDetailAuthor' || (o.name && o.id && o.headerUrl));
     author = authorObj?.name || '';
@@ -60,7 +77,7 @@ async function parse(url, { onChallenge } = {}) {
   const test = isPhoto(id);
   return sniff(`https://www.kuaishou.com/short-video/${id}`, {
     match: (u) => /\/graphql|\/rest\/v\/photo|\/rest\/wd\/photo/.test(u),
-    evaluate: EVALUATE,
+    evaluate: evaluateFor(id),
     onChallenge,
     challenge: (_u, captures) => (captures.some((c) => c.json?.data?.captcha || /Need captcha/.test(JSON.stringify(c.json?.errors || ''))) ? '快手需要验证：请在此窗口完成滑块验证，完成后自动继续' : null),
     done(captures, evaluated, _final, last, elapsed, waitingUser) {
@@ -69,8 +86,8 @@ async function parse(url, { onChallenge } = {}) {
         const detail = c.json?.data?.visionVideoDetail?.photo;
         if (detail && test(detail)) return normalise(detail, evaluated);
       }
-      const ssr = evaluated && findDeep(evaluated, (o) => test(o) && o.manifest);
-      if (ssr) return normalise(ssr, evaluated);
+      const ssr = evaluated?.photo;
+      if (ssr && test(ssr) && (ssr.manifest?.adaptationSet || ssr.manifestH265?.adaptationSet)) return normalise(ssr, evaluated);
       // Without a captcha, settle for the single feed URL after a while; with one, wait for the user.
       if (last || (elapsed > 9000 && !waitingUser)) {
         for (const source of [...captures.map((c) => c.json), evaluated]) {

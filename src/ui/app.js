@@ -156,6 +156,139 @@ $('downloadBtn').addEventListener('click', async () => {
   } catch (error) { toast(clean(error.message)); }
 });
 
+// ---------- batch download ----------
+const LINK_RE = /https?:\/\/[^\s"'<>，。！？、；：【】（）《》]+/gi;
+function allLinks(text) {
+  const seen = new Set();
+  const out = [];
+  for (const m of String(text).matchAll(LINK_RE)) {
+    const url = m[0].replace(/[),.;!?]+$/, '');
+    const key = url.replace(/[?#].*$/, '').replace(/\/$/, '').toLowerCase();
+    // Keep the query for sites that need it (YouTube ?v=, 小红书 xsec_token); dedupe on the full link then.
+    const full = url.toLowerCase();
+    if (seen.has(full) || (seen.has(key) && !/[?&](v|list|xsec_token|p)=/.test(url))) continue;
+    seen.add(full); seen.add(key);
+    out.push({ url, ...(findLink(url) || { id: 'other', name: '其他网站' }) });
+  }
+  return out;
+}
+function showDetected() {
+  const links = allLinks($('batchText').value);
+  if (!links.length) { $('batchDetect').innerHTML = '<span class="muted small">还没有识别到链接</span>'; return links; }
+  const counts = new Map();
+  for (const l of links) counts.set(l.id, { name: l.name, n: (counts.get(l.id)?.n || 0) + 1 });
+  $('batchDetect').innerHTML = `<b>已识别 ${links.length} 个链接</b>` + [...counts].map(([id, c]) => `<span class="chip">${mark(id)}${esc(c.name)} ${c.n}</span>`).join('');
+  return links;
+}
+$('batchText').addEventListener('input', showDetected);
+$('batchPaste').addEventListener('click', async () => {
+  const text = (await api.readClipboard()).trim();
+  if (!text) { toast('剪贴板里没有文字。'); return; }
+  $('batchText').value = ($('batchText').value.trim() ? $('batchText').value.trimEnd() + '\n' : '') + text;
+  showDetected();
+});
+$('batchFile').addEventListener('change', async () => {
+  const file = $('batchFile').files[0];
+  if (!file) return;
+  if (file.size > 2 * 1024 * 1024) { toast('文件太大，请导入 2MB 以内的文本文件。'); return; }
+  const text = await file.text();
+  $('batchText').value = ($('batchText').value.trim() ? $('batchText').value.trimEnd() + '\n' : '') + text;
+  $('batchFile').value = '';
+  const n = showDetected().length;
+  toast(n ? `已导入，共识别 ${n} 个链接` : '文件里没有找到链接。');
+});
+$('batchClear').addEventListener('click', () => { $('batchText').value = ''; showDetected(); });
+
+const batch = { items: [], running: 0, stopping: false, quality: 'best' };
+const BSTATE = { waiting: ['等待中', ''], parsing: ['解析中', 'working'], expanding: ['展开合集中', 'working'], queued: ['已加入下载', 'queued'], failed: ['失败', 'failed'], expanded: ['已展开', 'skipped'], stopped: ['已停止', 'skipped'] };
+function pickChoice(choices, quality) {
+  const videos = choices.filter((c) => !c.audio && !c.images);
+  const images = choices.find((c) => c.images);
+  if (!videos.length) return images || choices[0];
+  if (quality === 'audio') return choices.find((c) => c.audio) || videos[0];
+  if (quality === 'best') return videos[0];
+  const cap = Number(quality);
+  const within = videos.filter((c) => c.height && c.height <= cap).sort((a, b) => b.height - a.height);
+  return within[0] || videos.slice().sort((a, b) => (a.height || 0) - (b.height || 0))[0];
+}
+function renderBatch() {
+  const items = batch.items;
+  $('batchListCard').hidden = !items.length;
+  const done = items.filter((i) => ['queued', 'failed', 'expanded', 'stopped'].includes(i.state)).length;
+  const ok = items.filter((i) => i.state === 'queued').length;
+  const bad = items.filter((i) => i.state === 'failed').length;
+  const active = items.filter((i) => ['waiting', 'parsing', 'expanding'].includes(i.state)).length;
+  $('batchSummary').textContent = items.length ? `${ok} 个已加入下载${bad ? ` · ${bad} 个失败` : ''}${active ? ` · ${active} 个处理中` : ''}` : '';
+  $('batchBar').style.width = items.length ? (done / items.length) * 100 + '%' : '0';
+  $('batchRetry').hidden = !bad || batch.running > 0;
+  $('batchStop').hidden = !batch.running;
+  $('batchBadge').hidden = !active; $('batchBadge').textContent = active;
+  const btn = $('batchStart');
+  btn.disabled = batch.running > 0; btn.classList.toggle('busy', batch.running > 0);
+  btn.querySelector('span').textContent = batch.running ? '批量处理中' : '开始批量下载';
+  $('batchList').innerHTML = items.map((i) => {
+    const [text, cls] = BSTATE[i.state];
+    return `<li title="${esc(i.url)}">${mark(i.id)}<div class="bt"><b>${esc(i.title || i.url)}</b><span>${esc(i.note || (i.title ? i.url : i.name))}</span></div><span class="bstate ${cls}">${esc(i.state === 'failed' ? '失败' : text)}</span></li>`;
+  }).join('');
+}
+async function batchWorker() {
+  while (!batch.stopping) {
+    const item = batch.items.find((i) => i.state === 'waiting');
+    if (!item) break;
+    item.state = 'parsing'; item.note = ''; renderBatch();
+    try {
+      const info = await api.parse(item.url);
+      item.title = info.title;
+      const choice = pickChoice(info.choices, batch.quality);
+      await api.download(info.parseId, choice.id);
+      item.state = 'queued'; item.note = `${choice.label}${choice.codec ? ' · ' + choice.codec : ''}`;
+    } catch (error) {
+      const message = clean(error.message);
+      if (/^这是合集或播放列表/.test(message)) {
+        item.state = 'expanding'; renderBatch();
+        try {
+          const list = await api.expandPlaylist(item.url);
+          const known = new Set(batch.items.map((i) => i.url));
+          const fresh = list.entries.filter((e) => !known.has(e.url));
+          const index = batch.items.indexOf(item);
+          batch.items.splice(index + 1, 0, ...fresh.map((e) => ({ url: e.url, title: e.title, state: 'waiting', ...(findLink(e.url) || { id: item.id, name: item.name }) })));
+          item.state = 'expanded'; item.title = list.title || item.title; item.note = `合集已展开为 ${fresh.length} 个视频`;
+        } catch (inner) { item.state = 'failed'; item.note = clean(inner.message).split('\n')[0]; }
+      } else { item.state = 'failed'; item.note = message.split('\n')[0]; }
+    }
+    renderBatch();
+  }
+}
+async function runBatch() {
+  if (batch.running) return;
+  batch.stopping = false;
+  const workers = Math.min(2, batch.items.filter((i) => i.state === 'waiting').length);
+  batch.running = workers;
+  renderBatch();
+  await Promise.all(Array.from({ length: workers }, () => batchWorker().finally(() => { batch.running--; renderBatch(); })));
+  if (batch.stopping) batch.items.forEach((i) => { if (i.state === 'waiting') i.state = 'stopped'; });
+  renderBatch();
+  const ok = batch.items.filter((i) => i.state === 'queued').length;
+  if (!batch.stopping) toast(`批量处理完成：${ok} 个视频已加入下载`);
+}
+$('batchStart').addEventListener('click', () => {
+  const links = showDetected();
+  if (!links.length) { toast('请先粘贴视频链接。'); $('batchText').focus(); return; }
+  batch.quality = $('batchQuality').value;
+  const known = new Set(batch.items.filter((i) => i.state !== 'failed').map((i) => i.url));
+  const fresh = links.filter((l) => !known.has(l.url));
+  if (!fresh.length) { toast('这些链接已经在队列里了。'); return; }
+  batch.items.push(...fresh.map((l) => ({ url: l.url, id: l.id, name: l.name, state: 'waiting' })));
+  $('batchText').value = ''; showDetected();
+  runBatch();
+});
+$('batchStop').addEventListener('click', () => { batch.stopping = true; toast('正在停止：当前解析完成后不再继续。'); });
+$('batchRetry').addEventListener('click', () => { batch.items.forEach((i) => { if (i.state === 'failed' || i.state === 'stopped') { i.state = 'waiting'; i.note = ''; } }); runBatch(); });
+$('batchReset').addEventListener('click', () => {
+  if (batch.running) { toast('请先停止当前批量任务。'); return; }
+  batch.items = []; renderBatch();
+});
+
 // ---------- tasks ----------
 const tasks = new Map();
 let filter = 'all';

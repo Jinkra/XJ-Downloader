@@ -167,9 +167,18 @@ function registerIpc() {
     return {
       parseId, url: info.url, title: info.title, author: info.author, duration: info.duration, thumbnail: info.thumbnail,
       platform: info.platform, platformName: info.platformName, engine: info.engine, hint: info.hint || '',
-      choices: info.choices.map(({ id, label, detail, size, best, audio, images, codec }) => ({ id, label, detail, size, codec: codec || '', best: !!best, audio: !!audio, images: !!images })),
+      choices: info.choices.map(({ id, label, detail, size, best, audio, images, codec, height, res }) => ({ id, label, detail, size, codec: codec || '', height: res || height || 0, best: !!best, audio: !!audio, images: !!images })),
     };
   }
+
+  // Batch: expand a playlist / collection link into its video links.
+  handle('batch:expand', async (text) => {
+    const url = extractUrl(text);
+    const platform = url && platformOf(url);
+    if (!platform || platform.engine !== 'ytdlp') throw new Error('只有 yt-dlp 支持的平台可以展开合集。');
+    parsing++;
+    try { return await ytdlp.listEntries(url, platform); } finally { parsing--; }
+  });
 
   handle('download', async (parseId, choiceId) => {
     const info = parsed.get(parseId);
@@ -263,7 +272,15 @@ async function startupUpdates() {
 
 // A normal browser window on the shared site session: what the user signs in to here is
 // what the parsers and yt-dlp use for higher quality or restricted videos.
+const openLogins = new Map();
+// One sign-in window per platform: parallel batch parses wait on the same window.
 function openLogin(platform) {
+  if (openLogins.has(platform.id)) return openLogins.get(platform.id);
+  const pending = showLogin(platform).finally(() => openLogins.delete(platform.id));
+  openLogins.set(platform.id, pending);
+  return pending;
+}
+function showLogin(platform) {
   return new Promise((resolve) => {
     const win = new BrowserWindow({ parent: main, width: 1100, height: 780, title: `登录 ${platform.name} · 登录完成后关闭此窗口即可`, icon: ICON, autoHideMenuBar: true,
       webPreferences: { partition: SITE_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true } });
@@ -304,7 +321,7 @@ let mainOpened = false;
 app.on('window-all-closed', () => { if (mainOpened || quitting) app.quit(); });
 
 app.whenReady().then(async () => {
-  await loadActivation();
+  await loadActivation().catch(() => {}); // a read error must never block startup; it just means not activated
   if ((!TEST || process.env.XJ_FORCE_ACTIVATION) && !activationState().active) await requireActivation();
   if (quitting) return;
   await loadSettings();

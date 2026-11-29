@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('xj', {
   info: call('app:info'),
   parse: call('parse'),
   download: call('download'),
+  expandPlaylist: call('batch:expand'),
   tasks: call('tasks'),
   cancel: call('task:cancel'),
   retry: call('task:retry'),

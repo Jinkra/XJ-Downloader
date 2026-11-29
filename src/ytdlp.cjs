@@ -105,13 +105,13 @@ function buildChoices(info, mode = 'compatible') {
   for (const h of heights) {
     const v = pick(video.filter((f) => f.height === h));
     const first = !choices.length;
-    choices.push({ id: first ? 'best' : 'h' + h, best: first, format: formatFor(v), height: h, codec: codecName(v.vcodec),
+    choices.push({ id: first ? 'best' : 'h' + h, best: first, format: formatFor(v), height: h, res: Math.min(v.width || h, h), codec: codecName(v.vcodec),
       label: `${first ? '原画 · ' : ''}${resolutionLabel(v.width, v.height)}${fps(v)}`, detail: detailFor(v), size: sizeFor(v) });
   }
   // When the top resolution only exists as AV1/VP9 (YouTube 4K), offer the best H.264 as well.
   if (choices[0] && choices[0].codec !== 'H.264') {
     const v264 = video.filter((f) => codecName(f.vcodec) === 'H.264').sort((a, b) => b.height - a.height || (b.fps || 0) - (a.fps || 0) || (b.tbr || 0) - (a.tbr || 0))[0];
-    if (v264) choices.splice(1, 0, { id: 'h264', format: formatFor(v264), height: v264.height, codec: 'H.264',
+    if (v264) choices.splice(1, 0, { id: 'h264', format: formatFor(v264), height: v264.height, res: Math.min(v264.width || v264.height, v264.height), codec: 'H.264',
       label: `兼容模式 · ${resolutionLabel(v264.width, v264.height)}`, detail: 'H.264，所有播放器都能播放', size: sizeFor(v264) });
   }
   if (bestAudio) choices.push({ id: 'audio', format: bestAudio.format_id + '/ba/b', audio: true, label: '仅音频 · 原始音轨', detail: codecName(bestAudio.acodec), size: sizeOf(bestAudio) });
@@ -132,6 +132,25 @@ async function parse(url, platform) {
     title: info.title || info.id, author: info.uploader || info.channel || info.creator || '', duration: info.duration || 0,
     thumbnail: (info.thumbnail || '').replace(/^http:\/\//, 'https://'), choices: buildChoices(info, getSettings().codecMode),
   };
+}
+
+// Lists the videos of a playlist / collection / channel page without resolving each one.
+async function listEntries(url, platform, limit = 500) {
+  const exe = await ensureYtdlp();
+  const { args, env } = await baseArgs(url, platform);
+  const flat = args.filter((a) => a !== '--no-playlist');
+  const output = await run(exe, ['-J', '--flat-playlist', '--yes-playlist', '--playlist-end', String(limit), ...flat, url], env, { timeout: 180000 });
+  const info = JSON.parse(output);
+  const entries = [];
+  const walk = (node) => {
+    for (const e of node.entries || []) {
+      if (e._type === 'playlist' && e.entries) { walk(e); continue; }
+      const link = e.webpage_url || (/^https?:/.test(e.url || '') ? e.url : '') || (e.ie_key === 'Youtube' && e.id ? `https://www.youtube.com/watch?v=${e.id}` : '');
+      if (link) entries.push({ url: link, title: e.title || '' });
+    }
+  };
+  walk(info);
+  return { title: info.title || '', entries };
 }
 
 // Download one choice; reports progress as { phase, downloaded, total, speed }.
@@ -167,4 +186,4 @@ async function download(task, onProgress, register) {
   return file;
 }
 
-module.exports = { parse, download, kill, friendlyError };
+module.exports = { parse, listEntries, download, kill, friendlyError };
