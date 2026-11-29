@@ -30,14 +30,17 @@
       </button>
     </nav>
 
-    <!-- 小金 status: idle / busy -->
-    <section id="buddy" class="buddy idle" aria-live="polite">
-      <div class="buddy-bubble"><b id="buddyTitle">小金待命中</b><span id="buddyText">把链接丢给我就行～</span>
-        <div class="buddy-bar"><i id="buddyBar"></i></div></div>
-      <img class="buddy-idle" src="brand/xj-idle.png" alt="">
-      <img class="buddy-busy" src="brand/xj-busy.png" alt="">
-    </section>
-    <button id="openFolder" class="side-folder" type="button"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span>打开下载文件夹</span></button>
+    <div class="side-foot">
+      <div id="activity" class="activity" hidden>
+        <div class="activity-head"><i class="pulse"></i><b id="activityTitle">正在下载</b><span id="activitySpeed" class="mono"></span></div>
+        <div class="activity-bar"><i id="activityBar"></i></div>
+      </div>
+      <button id="openFolder" class="storage" type="button" title="打开下载文件夹">
+        <span class="storage-icon"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></span>
+        <span class="storage-text"><b>下载文件夹</b><span id="sideDir">—</span></span>
+        <svg class="storage-go" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+      </button>
+    </div>
   </aside>
 
   <!-- ---------- main ---------- -->
@@ -55,12 +58,13 @@
           <form id="parseForm" class="parse" novalidate>
             <label class="url-field">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
-              <input id="url" type="text" placeholder="粘贴视频链接或分享文字" autocomplete="off" spellcheck="false" aria-label="视频链接">
+              <input id="url" type="text" placeholder="粘贴视频链接或分享文字，自动识别平台" autocomplete="off" spellcheck="false" aria-label="视频链接">
+              <span id="detected" class="detected" hidden></span>
               <button id="paste" type="button" class="paste">粘贴</button>
             </label>
             <button id="parseBtn" type="submit" class="primary"><span>解析</span></button>
           </form>
-          <ul class="platforms" id="platforms" aria-label="支持的平台"></ul>
+          <ul class="perks"><li>最高画质原文件</li><li>无水印</li><li>音视频无损合并</li><li>图文原图</li></ul>
         </div>
         <img class="banner-mascot" src="brand/xj-banner.png" alt="">
       </div>
@@ -92,6 +96,11 @@
         <div class="section-head"><h3>最近下载</h3><button class="link" data-go="tasks" type="button">查看全部 →</button></div>
         <ul id="recentList" class="tasks"></ul>
         <div class="empty slim"><img src="brand/xj-idle.png" alt=""><p>还没有下载记录。<br><span class="muted">解析一个链接试试吧！</span></p></div>
+      </section>
+
+      <section class="support">
+        <div class="section-head bare"><h3>支持平台</h3><span class="muted small">也支持 yt-dlp 收录的 1800+ 网站</span></div>
+        <ul id="platforms" class="platform-grid"></ul>
       </section>
     </section>
 

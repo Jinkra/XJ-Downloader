@@ -13,8 +13,9 @@ module.exports = async function shot(win, dir, quit) {
     await wait(1500);
     await save('1-home');
     const link = process.env.XJ_SHOT_URL || 'https://www.bilibili.com/video/BV1uF7BzUE9j';
-    await js(`document.getElementById('url').value = ${JSON.stringify(link)}; document.getElementById('url').dispatchEvent(new Event('input')); document.getElementById('parseForm').requestSubmit();`);
-    await wait(700);
+    await js(`document.getElementById('url').value = ${JSON.stringify(link)}; document.getElementById('url').dispatchEvent(new Event('input'));`);
+    // No submit: typing a link should start parsing by itself.
+    await wait(1600);
     await save('1b-parsing');
     for (let i = 0; i < 60 && await js(`document.getElementById('result').hidden && !document.getElementById('parseStatus').classList.contains('error')`); i++) await wait(1000);
     log('status', await js(`document.getElementById('parseStatus').textContent`));

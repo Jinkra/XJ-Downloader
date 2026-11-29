@@ -1,6 +1,6 @@
 node_modules/
-release/
-vendor/
+/release/
+/vendor/
 *.log
 tests/urls.local.txt
 tests/*.local.txt

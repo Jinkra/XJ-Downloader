@@ -10,7 +10,7 @@
     "prepare-tools": "node scripts/prepare-tools.cjs",
     "start": "electron .",
     "test": "node --test tests/*.test.cjs",
-    "dist": "node scripts/prepare-tools.cjs && electron-builder --win nsis --x64 --publish never"
+    "dist": "node scripts/prepare-tools.cjs && node scripts/build-installer.cjs"
   },
   "devDependencies": {
     "electron": "45.4.1",
@@ -27,6 +27,7 @@
     },
     "files": [
       "src/**/*",
+      "!src/release/*.cs",
       "package.json"
     ],
     "extraResources": [
@@ -39,22 +40,33 @@
           "ffmpeg.exe",
           "LICENSES/**"
         ]
+      },
+      {
+        "from": "vendor/updater/xj-downloader-uninstall-ui.exe",
+        "to": "xj-downloader-uninstall-ui.exe"
       }
     ],
     "nsis": {
-      "oneClick": false,
+      "oneClick": true,
       "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
-      "runAfterFinish": true,
+      "runAfterFinish": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "小金下载器"
+      "shortcutName": "小金下载器",
+      "include": "scripts/installer-shortcuts.nsh"
     },
     "win": {
       "icon": "src/ui/brand/icon.ico",
       "signExecutable": false,
       "executableName": "小金下载器",
-      "artifactName": "XJ-Downloader-Setup-${version}-${arch}.${ext}"
+      "artifactName": "XJ-Downloader-Payload-${version}-${arch}.${ext}"
+    },
+    "electronFuses": {
+      "runAsNode": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
     }
   }
 }

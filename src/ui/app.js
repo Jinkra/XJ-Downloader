@@ -50,21 +50,48 @@ let settings = {};
 api.info().then((info) => {
   $('version').textContent = 'v' + info.version; $('aboutVer').textContent = 'v' + info.version;
   platforms = info.platforms;
-  $('platforms').innerHTML = platforms.map((p) => `<li data-id="${p.id}">${mark(p.id)}${esc(p.name)}</li>`).join('') + '<li class="more">更多网站…</li>';
+  $('platforms').innerHTML = platforms.map((p) => `<li data-id="${p.id}">${mark(p.id)}<div><b>${esc(p.name)}</b><span>${esc(FEATURE[p.id] || '')}</span></div></li>`).join('')
+    + '<li class="more"><i class="mark">+</i><div><b>更多网站</b><span>微博、AcFun、Vimeo…</span></div></li>';
 });
 api.getSettings().then((s) => { settings = s; renderSettings(); });
 
 // ---------- parse ----------
-const HOSTS = { douyin: /douyin\.com/, kuaishou: /kuaishou\.com|gifshow\.com|chenzhongtech/, xiaohongshu: /xiaohongshu\.com|xhslink\.com/, bilibili: /bilibili\.com|b23\.tv/, youtube: /youtube\.com|youtu\.be/, x: /(^|\W)(x|twitter)\.com/, tiktok: /tiktok\.com/ };
-$('url').addEventListener('input', () => {
-  const v = $('url').value;
-  document.querySelectorAll('#platforms li[data-id]').forEach((li) => li.classList.toggle('on', HOSTS[li.dataset.id]?.test(v) || false));
-});
+const FEATURE = { douyin: '无水印 · 最高码率', kuaishou: '多码率清单取最高', xiaohongshu: '作者上传的原始文件', bilibili: '1080P，登录后更高', youtube: '4K / 8K / HDR', x: '原画视频', tiktok: '无水印原画' };
+// Same host table as the main process, used only to label the link while typing.
+const HOSTS = { douyin: ['douyin.com', 'iesdouyin.com'], kuaishou: ['kuaishou.com', 'gifshow.com', 'chenzhongtech.com', 'kwai.com'], xiaohongshu: ['xiaohongshu.com', 'xhslink.com'],
+  bilibili: ['bilibili.com', 'b23.tv', 'bili2233.cn'], youtube: ['youtube.com', 'youtu.be'], x: ['x.com', 'twitter.com'], tiktok: ['tiktok.com'] };
+function findLink(text) {
+  const m = String(text).match(/https?:\/\/[^\s"'<>，。！？、；：【】（）《》]+/i) || String(text).match(/\b((?:[\w-]+\.)+(?:com|cn|tv|be)\/[^\s"'<>，。]+)/i);
+  if (!m) return null;
+  let host;
+  try { host = new URL(m[0].startsWith('http') ? m[0] : 'https://' + m[0]).hostname.toLowerCase(); } catch { return null; }
+  const id = Object.keys(HOSTS).find((k) => HOSTS[k].some((h) => host === h || host.endsWith('.' + h)));
+  return { url: m[0], id: id || 'other', name: id ? platforms.find((p) => p.id === id)?.name || id : '其他网站' };
+}
+let lastParsed = '';
+let autoTimer;
+function detect({ auto } = {}) {
+  const text = $('url').value.trim();
+  const link = text && findLink(text);
+  const pill = $('detected');
+  document.querySelectorAll('#platforms li[data-id]').forEach((li) => li.classList.toggle('on', link?.id === li.dataset.id));
+  if (!text) { pill.hidden = true; return; }
+  pill.hidden = false;
+  if (!link) { pill.className = 'detected warn'; pill.textContent = '未找到链接'; return; }
+  pill.className = 'detected ok';
+  pill.innerHTML = mark(link.id) + esc(link.name);
+  // A complete link starts parsing by itself; typing waits until the user pauses.
+  clearTimeout(autoTimer);
+  if (link.url !== lastParsed && !$('parseBtn').disabled) autoTimer = setTimeout(() => $('parseForm').requestSubmit(), auto ? 0 : 900);
+}
+$('url').addEventListener('input', () => detect());
+$('url').addEventListener('paste', () => setTimeout(() => detect({ auto: true })));
 $('paste').addEventListener('click', async () => {
   const text = (await api.readClipboard()).trim();
   if (!text) { toast('剪贴板里没有文字。'); return; }
-  $('url').value = text; $('url').dispatchEvent(new Event('input'));
-  $('parseForm').requestSubmit();
+  $('url').value = text;
+  detect({ auto: true });
+  if (!findLink(text)) toast('剪贴板里没有找到视频链接。');
 });
 
 let current = null;
@@ -73,6 +100,8 @@ $('parseForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const text = $('url').value.trim();
   if (!text) { status('请先粘贴视频链接。', 'error'); $('url').focus(); return; }
+  clearTimeout(autoTimer);
+  lastParsed = findLink(text)?.url || text;
   const btn = $('parseBtn');
   btn.disabled = true; btn.classList.add('busy'); btn.querySelector('span').textContent = '解析中';
   status('');
@@ -188,25 +217,20 @@ function render() {
     const active = list.filter(ACTIVE);
     $('taskCount').textContent = list.length ? `共 ${list.length} 个任务${active.length ? `，${active.length} 个进行中` : ''}` : '还没有任务';
     $('navBadge').hidden = !active.length; $('navBadge').textContent = active.length;
-    buddy(active);
+    activity(active);
   });
 }
-// 小金 in the sidebar shows what is going on.
-function buddy(active) {
+// Sidebar activity strip: only visible while something is downloading.
+function activity(active) {
   const running = active.filter((t) => t.status === 'running');
-  $('buddy').className = 'buddy ' + (running.length ? 'busy' : 'idle');
-  if (!running.length) {
-    const doneCount = [...tasks.values()].filter((t) => t.status === 'done').length;
-    $('buddyTitle').textContent = active.length ? '小金排队中' : '小金待命中';
-    $('buddyText').textContent = active.length ? `${active.length} 个任务等待开始` : doneCount ? `已帮你带回 ${doneCount} 个视频` : '把链接丢给我就行～';
-    return;
-  }
-  const speed = running.reduce((s, t) => s + (t.speed || 0), 0);
-  const done = running.reduce((s, t) => s + (t.downloaded || 0), 0);
-  const total = running.reduce((s, t) => s + (t.total || 0), 0);
-  $('buddyTitle').textContent = running.every((t) => t.phase === 'merging') ? '小金在合并音视频' : '小金正在搬运！';
-  $('buddyText').textContent = `${active.length} 个任务${speed ? ' · ' + size(speed) + '/s' : ''}`;
-  $('buddyBar').style.width = total ? Math.min(100, (done / total) * 100) + '%' : '15%';
+  $('activity').hidden = !active.length;
+  if (!active.length) return;
+  const speed = running.reduce((sum, t) => sum + (t.speed || 0), 0);
+  const done = running.reduce((sum, t) => sum + (t.downloaded || 0), 0);
+  const total = running.reduce((sum, t) => sum + (t.total || 0), 0);
+  $('activityTitle').textContent = running.length ? `${active.length} 个任务下载中` : `${active.length} 个任务排队中`;
+  $('activitySpeed').textContent = speed ? size(speed) + '/s' : '';
+  $('activityBar').style.width = total ? Math.min(100, (done / total) * 100) + '%' : '8%';
 }
 api.tasks().then((list) => { list.forEach((t) => tasks.set(t.taskId, t)); render(); });
 api.onTask((t) => { tasks.set(t.taskId, t); render(); });
@@ -242,6 +266,8 @@ function renderSettings() {
   $('proxyUrl').value = settings.proxyUrl || '';
   $('proxyStatus').textContent = { system: '使用 Windows 系统代理（如 Clash / v2rayN 的系统代理模式）。', none: '不使用代理，海外平台可能无法连接。', custom: '填写代理软件的本地端口。' }[settings.proxyMode];
   $('saveHint').textContent = '保存到 ' + settings.downloadDir;
+  $('sideDir').textContent = settings.downloadDir;
+  $('openFolder').title = '打开 ' + settings.downloadDir;
 }
 async function save(patch) {
   try { settings = await api.setSettings(patch); renderSettings(); } catch (error) { toast(clean(error.message)); renderSettings(); }

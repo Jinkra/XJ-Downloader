@@ -57,6 +57,9 @@ function requireActivation() {
     });
     win.loadFile(path.join(__dirname, 'ui', 'activation.html'));
     win.once('ready-to-show', () => { win.show(); win.focus(); });
+    // Test hook: type the code like a user would, to check the hand-over to the main window.
+    if (TEST && process.env.XJ_AUTO_CODE) win.webContents.once('did-finish-load', () => setTimeout(() => win.webContents.executeJavaScript(
+      `document.getElementById('code').value = ${JSON.stringify(process.env.XJ_AUTO_CODE)}; document.getElementById('form').requestSubmit();`).catch(() => {}), 800));
   });
 }
 
@@ -241,6 +244,7 @@ function openLogin(platform) {
 }
 
 function createMain() {
+  mainOpened = true;
   main = new BrowserWindow({ width: 1180, height: 800, minWidth: 900, minHeight: 620, title: '小金下载器', icon: ICON, show: false,
     backgroundColor: '#f4f8fb', autoHideMenuBar: true,
     titleBarStyle: 'hidden', titleBarOverlay: { color: '#f4f8fb', symbolColor: '#395c72', height: 40 },
@@ -262,11 +266,14 @@ function createMain() {
 }
 
 app.on('second-instance', () => { if (main) { if (main.isMinimized()) main.restore(); main.show(); main.focus(); } });
-app.on('window-all-closed', () => app.quit());
+// While switching from the activation window to the main window there is briefly no window
+// open; only quit once the main window existed (or activation was abandoned).
+let mainOpened = false;
+app.on('window-all-closed', () => { if (mainOpened || quitting) app.quit(); });
 
 app.whenReady().then(async () => {
   await loadActivation();
-  if (!TEST && !activationState().active) await requireActivation();
+  if ((!TEST || process.env.XJ_FORCE_ACTIVATION) && !activationState().active) await requireActivation();
   if (quitting) return;
   await loadSettings();
   await loadTasks();
