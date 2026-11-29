@@ -1,0 +1,52 @@
+// Puts the engines into vendor/tools before packaging:
+//   yt-dlp.exe — official GitHub release, verified against its SHA2-256SUMS
+//   ffmpeg.exe — reused from 小金工具箱 when present (or XJ_FFMPEG=path)
+// Set HTTPS_PROXY if GitHub is slow or blocked.
+const { createHash } = require('node:crypto');
+const { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
+const path = require('node:path');
+
+const root = path.resolve(__dirname, '..');
+const out = path.join(root, 'vendor', 'tools');
+const licenses = path.join(out, 'LICENSES');
+const YTDLP_VERSION = process.env.XJ_YTDLP_VERSION || '2026.11.23';
+const base = `https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}`;
+
+async function get(url) {
+  const res = await fetch(url, { redirect: 'follow' });
+  if (!res.ok) throw new Error(`${url} → HTTP ${res.status}`);
+  return Buffer.from(await res.arrayBuffer());
+}
+const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+
+async function ytdlp() {
+  const target = path.join(out, 'yt-dlp.exe');
+  const sums = (await get(`${base}/SHA2-256SUMS`)).toString('utf8');
+  const expected = (sums.split('\n').find((l) => /\syt-dlp\.exe$/.test(l.trim())) || '').split(/\s+/)[0];
+  if (!/^[0-9a-f]{64}$/.test(expected)) throw new Error('SHA2-256SUMS 中没有 yt-dlp.exe');
+  if (existsSync(target) && sha256(readFileSync(target)) === expected) { console.log('yt-dlp.exe 已是', YTDLP_VERSION); return; }
+  console.log('下载 yt-dlp', YTDLP_VERSION, '…');
+  const exe = await get(`${base}/yt-dlp.exe`);
+  if (sha256(exe) !== expected) throw new Error('yt-dlp.exe 校验失败');
+  writeFileSync(target, exe);
+  writeFileSync(path.join(licenses, 'yt-dlp.txt'), `yt-dlp ${YTDLP_VERSION}\nhttps://github.com/yt-dlp/yt-dlp\nThe Unlicense (public domain). Bundled dependencies are listed at https://github.com/yt-dlp/yt-dlp/blob/master/THIRD_PARTY_LICENSES.txt\n`);
+  console.log('yt-dlp.exe 已校验', expected.slice(0, 12));
+}
+
+function ffmpeg() {
+  const target = path.join(out, 'ffmpeg.exe');
+  if (existsSync(target)) { console.log('ffmpeg.exe 已存在'); return; }
+  const candidates = [process.env.XJ_FFMPEG, path.join(root, '..', 'Jinkra工具箱', 'vendor', 'ffmpeg', 'ffmpeg.exe')].filter(Boolean);
+  const source = candidates.find((c) => existsSync(c));
+  if (!source) throw new Error('找不到 ffmpeg.exe：请设置 XJ_FFMPEG 指向一个 ffmpeg.exe');
+  copyFileSync(source, target);
+  const dir = path.dirname(source);
+  for (const name of ['LICENSE', 'README.txt']) if (existsSync(path.join(dir, name))) copyFileSync(path.join(dir, name), path.join(licenses, 'ffmpeg-' + name));
+  console.log('ffmpeg.exe 来自', source);
+}
+
+(async () => {
+  mkdirSync(licenses, { recursive: true });
+  ffmpeg();
+  await ytdlp();
+})().catch((error) => { console.error(error.message || error); process.exit(1); });

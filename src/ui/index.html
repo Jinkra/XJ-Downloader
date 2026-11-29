@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; style-src 'self'; script-src 'self'">
+<title>小金下载器</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="titlebar">
+  <div class="brand"><img src="brand/logo.png" alt=""><strong>小金下载器</strong><span id="version" class="chip mono">v</span></div>
+  <div class="title-actions">
+    <button id="openFolder" class="ghost" type="button" title="打开下载文件夹"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span>下载文件夹</span></button>
+    <button id="openSettings" class="ghost" type="button" title="设置"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg><span>设置</span></button>
+  </div>
+</header>
+
+<main class="page">
+  <section class="hero">
+    <h1>粘贴链接，下载原画视频</h1>
+    <p class="sub">支持分享口令和网页链接，自动选择平台提供的最高画质，音视频无损合并。</p>
+    <form id="parseForm" class="parse" novalidate>
+      <label class="url-field">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+        <input id="url" type="text" placeholder="粘贴视频链接或分享文字，例如 https://v.douyin.com/xxxx/" autocomplete="off" spellcheck="false" aria-label="视频链接">
+        <button id="paste" type="button" class="paste">粘贴</button>
+      </label>
+      <button id="parseBtn" type="submit" class="primary"><span>解析</span></button>
+    </form>
+    <ul class="platforms" id="platforms" aria-label="支持的平台"></ul>
+    <p id="parseStatus" class="status" role="status" aria-live="polite"></p>
+  </section>
+
+  <section id="result" class="card result" hidden>
+    <div class="thumb"><img id="rThumb" alt="" referrerpolicy="no-referrer"><span id="rDuration" class="duration mono"></span></div>
+    <div class="result-body">
+      <div class="result-head">
+        <span id="rPlatform" class="badge"></span>
+        <h2 id="rTitle"></h2>
+        <p id="rAuthor" class="muted"></p>
+      </div>
+      <div id="choices" class="choices" role="radiogroup" aria-label="选择画质"></div>
+      <div class="result-actions">
+        <button id="downloadBtn" class="primary" type="button"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>下载</span></button>
+        <span id="saveHint" class="muted small"></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="card downloads">
+    <div class="section-head">
+      <h3>下载列表 <span id="taskCount" class="count"></span></h3>
+      <button id="clearDone" class="link" type="button">清除已完成</button>
+    </div>
+    <ul id="taskList" class="tasks"></ul>
+    <div id="emptyTasks" class="empty">
+      <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+      <p>还没有下载任务。解析一个链接试试吧。</p>
+    </div>
+  </section>
+  <footer class="foot">© 2026 Jinkra . All Rights Reserved. · 仅供下载你有权保存的内容，请尊重作者版权。</footer>
+</main>
+
+<div id="drawerMask" class="mask" hidden></div>
+<aside id="drawer" class="drawer" aria-label="设置" hidden>
+  <div class="drawer-head"><h2>设置</h2><button id="closeSettings" class="icon" type="button" aria-label="关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div class="drawer-body">
+    <section class="group">
+      <h4>下载</h4>
+      <div class="row"><div><b>保存位置</b><span id="dirLabel" class="muted small path"></span></div><button id="chooseDir" class="secondary" type="button">更改</button></div>
+      <div class="row"><div><b>同时下载</b><span class="muted small">同时进行的任务数</span></div>
+        <select id="concurrency"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></div>
+      <label class="row toggle"><div><b>按平台分文件夹</b><span class="muted small">例如 下载目录\抖音\…</span></div><input id="subfolder" type="checkbox"><i></i></label>
+    </section>
+    <section class="group">
+      <h4>网络代理 <span class="muted small">YouTube / X / TikTok 需要</span></h4>
+      <div class="segmented" role="radiogroup">
+        <label><input type="radio" name="proxy" value="system"><span>跟随系统</span></label>
+        <label><input type="radio" name="proxy" value="none"><span>直连</span></label>
+        <label><input type="radio" name="proxy" value="custom"><span>自定义</span></label>
+      </div>
+      <input id="proxyUrl" class="text" type="text" placeholder="http://127.0.0.1:7890" spellcheck="false" hidden>
+      <p id="proxyStatus" class="muted small"></p>
+    </section>
+    <section class="group">
+      <h4>账号登录 <span class="muted small">登录后可下载更高画质和受限视频</span></h4>
+      <ul id="logins" class="logins"></ul>
+      <p class="muted small">登录在软件内置浏览器中完成，登录信息只保存在本机。B 站登录后可下载 1080P 及以上（4K/HDR 需大会员）。</p>
+    </section>
+    <section class="group">
+      <h4>解析引擎</h4>
+      <div class="row"><div><b>yt-dlp</b><span id="engineVer" class="muted small mono">检测中…</span></div><button id="updateEngine" class="secondary" type="button">检查更新</button></div>
+      <p id="engineStatus" class="muted small"></p>
+    </section>
+    <section class="group about">
+      <h4>关于</h4>
+      <p class="small">小金下载器 <span id="aboutVer" class="mono"></span> · 微信公众号「都拓文化」</p>
+      <p class="muted small">解析引擎基于开源项目 yt-dlp（Unlicense）与 FFmpeg（LGPL/GPL）。抖音、快手、小红书由内置浏览器读取页面数据解析。</p>
+    </section>
+  </div>
+</aside>
+<div id="toast" class="toast" role="alert" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

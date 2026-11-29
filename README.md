@@ -1,0 +1,76 @@
+<div align="center">
+
+<img src="src/ui/brand/logo.png" width="112" height="112" alt="小金下载器">
+
+# 小金下载器
+
+全网视频原画下载 · YouTube / X / TikTok / B 站 / 抖音 / 快手 / 小红书
+
+![平台](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4)
+
+</div>
+
+粘贴视频链接或 App 里复制的分享口令，小金下载器会解析出平台提供的所有画质，默认选中最高画质。分开传输的视频流和音频流会用 FFmpeg `-c copy` 无损合并，不重新编码，得到的就是平台存储的原始码流。小红书视频会优先提供作者上传的原始文件。
+
+首次打开每个版本需要输入激活码，激活记录加密保存在本机。微信搜索公众号「都拓文化」获取激活码。
+
+## 支持的平台
+
+| 平台 | 解析方式 | 说明 |
+| --- | --- | --- |
+| YouTube | yt-dlp | 最高 4K/8K、HDR，AV1 / VP9 / H.264 可选。国内需要代理。部分视频需登录 |
+| X (Twitter) | yt-dlp | 需要代理。敏感内容需登录 |
+| TikTok | yt-dlp | 无水印原画。需要代理 |
+| B 站 | yt-dlp | 未登录最高 1080P。登录后可下载高码率，4K/HDR 需要大会员 |
+| 抖音 | 内置浏览器 | 无水印，自动选最高码率 |
+| 快手 | 内置浏览器 | 读取多码率清单。触发风控时会弹出滑块验证 |
+| 小红书 | 内置浏览器 | 原始上传文件优先。网页版要求登录，首次会弹出扫码登录窗口 |
+| 其他网站 | yt-dlp | yt-dlp 支持的 1800+ 网站都可以尝试 |
+
+图文作品（抖音图集、小红书图文）可以下载全部原图。
+
+## 使用
+
+1. 复制视频链接或分享文字，点击「粘贴」，会自动开始解析。
+2. 选择画质，默认是「原画」，点击下载。
+3. 下载列表里可以打开文件、在文件夹中显示、取消或重试。
+
+右上角「设置」可以修改保存位置、同时下载数和网络代理，也可以登录各平台账号。账号在软件内置浏览器中登录，Cookie 只保存在本机，用于解析更高画质和受限视频。
+
+海外平台需要代理。默认跟随 Windows 系统代理，也可以改为自定义地址，例如 `http://127.0.0.1:7890`。
+
+## 实现
+
+参考了以下开源项目和 SnapAny 的下载流程：
+
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp)（Unlicense）：随软件分发，负责 YouTube、X、TikTok、B 站等平台。YouTube 签名脚本用 Electron 自带的 Node.js 执行，不需要额外安装 deno。
+- 抖音、快手、小红书的解析思路参考了 [Douyin_TikTok_Download_API](https://github.com/Evil0ctal/Douyin_TikTok_Download_API)、[XHS-Downloader](https://github.com/JoeanAmier/XHS-Downloader)、[KS-Downloader](https://github.com/JoeanAmier/KS-Downloader)。本项目没有复制它们的代码，而是在隐藏的内置浏览器窗口中打开作品页，截获页面自己请求的数据。请求签名由页面计算，平台更换签名算法后通常仍能使用。
+- 下载：海外平台由 yt-dlp 多线程分片下载。国内平台按 8 段并行 Range 请求下载，每段失败会重试并切换备用线路。
+- [FFmpeg](https://ffmpeg.org/)：无损合并音视频，许可证见安装目录 `resources/tools/LICENSES`。
+
+| 文件 | 作用 |
+| --- | --- |
+| `src/main.cjs` | 激活、窗口、IPC 与下载队列 |
+| `src/activation.cjs` | 激活码校验（scrypt，与小金同学相同的方案） |
+| `src/ytdlp.cjs` | yt-dlp 解析、画质选项、下载进度 |
+| `src/sites/*.cjs` | 抖音 / 快手 / 小红书解析器与页面抓包 |
+| `src/downloader.cjs` | 并行分段下载与 FFmpeg 合并 |
+| `src/platforms.cjs` | 平台识别、内置登录、Cookie 导出 |
+
+## 从源码运行与打包
+
+在 Windows x64 上使用 Node.js 22+。
+
+```powershell
+npm install
+node node_modules/electron/install.js   # 如果 npm 关闭了 install 脚本
+node scripts/prepare-tools.cjs           # 下载 yt-dlp.exe 并校验 SHA-256，复制 ffmpeg.exe
+npm start
+npm run dist                             # 生成 release/XJ-Downloader-Setup-<版本>-x64.exe
+```
+
+`prepare-tools` 默认从小金工具箱的 `vendor/ffmpeg` 复制 FFmpeg，也可以用环境变量 `XJ_FFMPEG` 指定。解析调试脚本在 `tests/` 目录：`electron tests/probe.cjs --download <链接>`。
+
+## 声明
+
+仅用于下载你有权保存的内容，例如自己发布的作品或已获授权的素材。请遵守各平台的用户协议，尊重作者版权。

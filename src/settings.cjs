@@ -1,0 +1,52 @@
+const { app, session } = require('electron');
+const { mkdir, readFile, rename, writeFile } = require('node:fs/promises');
+const path = require('node:path');
+
+const file = () => path.join(app.getPath('userData'), 'settings.json');
+const defaults = () => ({
+  downloadDir: path.join(app.getPath('downloads'), '小金下载器'),
+  proxyMode: 'system', // system | none | custom
+  proxyUrl: '',
+  concurrency: 3,
+  subfolderByPlatform: false,
+});
+let current = null;
+
+async function loadSettings() {
+  try { current = { ...defaults(), ...JSON.parse((await readFile(file(), 'utf8')).replace(/^\uFEFF/, '')) }; } catch { current = defaults(); }
+  return current;
+}
+const getSettings = () => ({ ...current });
+
+async function saveSettings(patch) {
+  const next = { ...current };
+  if (typeof patch.downloadDir === 'string' && patch.downloadDir) next.downloadDir = patch.downloadDir;
+  if (['system', 'none', 'custom'].includes(patch.proxyMode)) next.proxyMode = patch.proxyMode;
+  if (typeof patch.proxyUrl === 'string') {
+    const value = patch.proxyUrl.trim();
+    if (value && !/^(https?|socks5h?|socks4a?):\/\/[^\s]+$/i.test(value)) throw new Error('代理地址格式应为 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080');
+    next.proxyUrl = value;
+  }
+  if (Number.isInteger(patch.concurrency)) next.concurrency = Math.min(6, Math.max(1, patch.concurrency));
+  if (typeof patch.subfolderByPlatform === 'boolean') next.subfolderByPlatform = patch.subfolderByPlatform;
+  current = next;
+  await mkdir(path.dirname(file()), { recursive: true });
+  const temp = file() + '.tmp';
+  await writeFile(temp, JSON.stringify(current, null, 2));
+  await rename(temp, file());
+  return getSettings();
+}
+
+// Translate the proxy setting into a URL that yt-dlp understands ('' = direct).
+async function proxyFor(url) {
+  if (current.proxyMode === 'none') return '';
+  if (current.proxyMode === 'custom') return current.proxyUrl;
+  const rule = await session.defaultSession.resolveProxy(url).catch(() => 'DIRECT');
+  const first = rule.split(';')[0].trim();
+  const match = first.match(/^(PROXY|HTTPS|SOCKS5|SOCKS4|SOCKS)\s+(\S+)/i);
+  if (!match) return '';
+  const scheme = { PROXY: 'http', HTTPS: 'https', SOCKS5: 'socks5', SOCKS4: 'socks4', SOCKS: 'socks5' }[match[1].toUpperCase()];
+  return `${scheme}://${match[2]}`;
+}
+
+module.exports = { loadSettings, getSettings, saveSettings, proxyFor };

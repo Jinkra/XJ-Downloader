@@ -1,0 +1,33 @@
+// UI smoke test, loaded only with XJ_TEST=1 XJ_SHOT=<dir> [XJ_SHOT_URL=<link>]:
+// parses a link through the real UI, starts the download, and saves screenshots along the way.
+const { writeFileSync, mkdirSync } = require('node:fs');
+const path = require('node:path');
+
+module.exports = async function shot(win, dir, quit) {
+  mkdirSync(dir, { recursive: true });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const js = (code) => win.webContents.executeJavaScript(code, true);
+  const save = async (name) => writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+  const log = (...a) => console.log('[shot]', ...a);
+  try {
+    await wait(1500);
+    await save('1-home');
+    const link = process.env.XJ_SHOT_URL || 'https://www.bilibili.com/video/BV1uF7BzUE9j';
+    await js(`document.getElementById('url').value = ${JSON.stringify(link)}; document.getElementById('url').dispatchEvent(new Event('input')); document.getElementById('parseForm').requestSubmit();`);
+    for (let i = 0; i < 60 && await js(`document.getElementById('result').hidden && !document.getElementById('parseStatus').classList.contains('error')`); i++) await wait(1000);
+    log('status', await js(`document.getElementById('parseStatus').textContent`));
+    await save('2-parsed');
+    await js(`document.getElementById('downloadBtn').click()`);
+    for (let i = 0; i < 120; i++) {
+      await wait(1000);
+      const state = await js(`(document.querySelector('.task')?.className || '') + ' | ' + (document.querySelector('.task .state')?.textContent || '')`);
+      if (i === 3) await save('3-downloading');
+      if (/ (done|error|canceled) /.test(state + ' ')) { log('task', state); break; }
+    }
+    await save('4-finished');
+    await js(`document.getElementById('openSettings').click()`);
+    await wait(1200);
+    await save('5-settings');
+  } catch (error) { log('error', error.message); }
+  quit();
+};
