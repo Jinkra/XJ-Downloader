@@ -17,13 +17,17 @@ const author = require('./sites/author.cjs');
 const sites = { douyin: require('./sites/douyin.cjs'), kuaishou: require('./sites/kuaishou.cjs'), xiaohongshu: require('./sites/xiaohongshu.cjs') };
 
 const { version } = require('../package.json');
-const ICON = path.join(__dirname, 'ui', 'brand', 'icon.ico');
+// Windows reads .ico files through system APIs that cannot look inside app.asar, so the installed
+// build ships the icon next to the app (resources/icon.ico); otherwise windows and the tray fall
+// back to Electron's default icon.
+const ICON = app.isPackaged ? path.join(process.resourcesPath, 'icon.ico') : path.join(__dirname, 'ui', 'brand', 'icon.ico');
 // Test hooks only work from source; a packaged build always requires activation.
 const TEST = process.env.XJ_TEST === '1' && !app.isPackaged;
 
 if (TEST && process.env.XJ_USERDATA) app.setPath('userData', process.env.XJ_USERDATA);
 if (!app.requestSingleInstanceLock()) app.quit();
-app.setAppUserModelId('com.jinkra.downloader');
+// Dev/test runs use their own ID so they never pollute the installed app's taskbar icon cache.
+app.setAppUserModelId(app.isPackaged ? 'com.jinkra.downloader' : 'com.jinkra.downloader.dev');
 Menu.setApplicationMenu(null);
 
 let main = null;

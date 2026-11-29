@@ -1,6 +1,6 @@
 {
   "name": "jinkra-downloader",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "小金下载器 · 全网视频原画下载",
   "main": "src/main.cjs",
   "author": "Jinkra",
@@ -44,6 +44,10 @@
       {
         "from": "vendor/updater/xj-downloader-uninstall-ui.exe",
         "to": "xj-downloader-uninstall-ui.exe"
+      },
+      {
+        "from": "src/ui/brand/icon.ico",
+        "to": "icon.ico"
       }
     ],
     "nsis": {
