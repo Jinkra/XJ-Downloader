@@ -245,8 +245,8 @@ select:focus, .text:focus { border-color: var(--accent-2); box-shadow: 0 0 0 3px
 .toggle input:focus-visible + i { outline: 2px solid var(--accent-2); outline-offset: 2px; }
 .about p { margin: 0 0 8px; }
 .sub-h { margin-top: 16px !important; padding-top: 14px; border-top: 1px solid var(--line); }
-.lines { margin: 6px 0 0; color: var(--muted); }
-.lines span { display: inline-block; margin-right: 8px; padding: 0 7px; border-radius: 6px; background: var(--soft); color: var(--accent); font-size: 11px; }
+.author { color: var(--accent); font-weight: 600; text-decoration: none; border-bottom: 1px dashed #4f9cc880; }
+.author:hover { color: var(--accent-2); border-bottom-style: solid; }
 .modal-mask { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; background: #0f1e2d4d; animation: fade .2s both; }
 @keyframes fade { from { opacity: 0; } }
 .modal { width: min(460px, 90vw); padding: 24px 24px 20px; border-radius: 22px; background: #fff; box-shadow: 0 30px 80px #0f1e2d55; text-align: center; animation: rise .3s cubic-bezier(.2,.7,.2,1) both; }
