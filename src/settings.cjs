@@ -11,6 +11,13 @@ const defaults = () => ({
   subfolderByPlatform: false,
   autoCheckUpdate: true,
   codecMode: 'compatible', // compatible | efficient
+  closeToTray: true,        // X minimises to the tray and keeps downloading
+  notifyOnDone: true,       // Windows notification when a download finishes
+  autoResume: true,         // continue unfinished downloads after a restart
+  saveCover: false,         // also save the cover image
+  saveSubtitle: false,      // yt-dlp platforms: save subtitles (zh/en)
+  saveDanmaku: false,       // Bilibili: save danmaku (.xml)
+  transcodeH264: false,     // re-encode AV1/VP9 to H.264 for universal playback
 });
 let current = null;
 
@@ -34,6 +41,9 @@ async function saveSettings(patch) {
   if (typeof patch.subfolderByPlatform === 'boolean') next.subfolderByPlatform = patch.subfolderByPlatform;
   if (typeof patch.autoCheckUpdate === 'boolean') next.autoCheckUpdate = patch.autoCheckUpdate;
   if (['compatible', 'efficient'].includes(patch.codecMode)) next.codecMode = patch.codecMode;
+  for (const key of ['closeToTray', 'notifyOnDone', 'autoResume', 'saveCover', 'saveSubtitle', 'saveDanmaku', 'transcodeH264']) {
+    if (typeof patch[key] === 'boolean') next[key] = patch[key];
+  }
   current = next;
   await applyProxy();
   await mkdir(path.dirname(file()), { recursive: true });

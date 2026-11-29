@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, clipboard, nativeImage } = require('electron');
+const { app, BrowserWindow, Menu, Tray, Notification, dialog, ipcMain, shell, clipboard } = require('electron');
 const { mkdir, readFile, rename, writeFile } = require('node:fs/promises');
 const { existsSync } = require('node:fs');
 const path = require('node:path');
@@ -10,8 +10,10 @@ const { PLATFORMS, extractUrl, platformOf, loginStatus, clearLogin, SITE_PARTITI
 const ytdlp = require('./ytdlp.cjs');
 const native = require('./downloader.cjs');
 const tools = require('./tools.cjs');
+const media = require('./media.cjs');
 const engineUpdate = require('./engine-update.cjs');
 const appUpdate = require('./app-update.cjs');
+const author = require('./sites/author.cjs');
 const sites = { douyin: require('./sites/douyin.cjs'), kuaishou: require('./sites/kuaishou.cjs'), xiaohongshu: require('./sites/xiaohongshu.cjs') };
 
 const { version } = require('../package.json');
@@ -73,20 +75,41 @@ const tasksFile = () => path.join(app.getPath('userData'), 'tasks.json');
 const publicTask = (t) => ({
   taskId: t.taskId, title: t.title, author: t.author, platform: t.platform, platformName: t.platformName, thumbnail: t.thumbnail,
   label: t.label, codec: t.choice?.codec || t.codec || '', status: t.status, phase: t.phase, downloaded: t.downloaded, total: t.total, speed: t.speed,
-  file: t.file, error: t.error, createdAt: t.createdAt, url: t.url,
+  file: t.file, error: t.error, createdAt: t.createdAt, url: t.url, resumable: canResume(t),
+});
+// A task can be resumed/retried if we can rebuild its download source from the saved fields.
+function canResume(t) {
+  if (!['error', 'canceled', 'paused'].includes(t.status)) return false;
+  if (t.engine === 'ytdlp') return Boolean(t.url && (t.format || t.choice));
+  return Boolean(t.url && (t.choice || t.choiceSel));
+}
+// Enough to rebuild and resume a download after a restart (no expiring stream URLs are stored).
+const storedTask = (t) => ({
+  taskId: t.taskId, title: t.title, author: t.author, id: t.id, platform: t.platform, platformName: t.platformName, thumbnail: t.thumbnail,
+  label: t.label, codec: t.choice?.codec || t.codec || '', status: t.status, downloaded: t.downloaded, total: t.total,
+  file: t.file, error: t.error, createdAt: t.createdAt, url: t.url, engine: t.engine, duration: t.duration || 0,
+  format: t.engine === 'ytdlp' ? (t.format || t.choice?.format || '') : '',
+  choiceSel: t.choice ? { height: t.choice.height || 0, codec: t.choice.codec || '', audio: !!t.choice.audio, images: !!t.choice.images } : t.choiceSel || null,
 });
 let saveTimer;
 function persist() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
-    const list = [...tasks.values()].filter((t) => ['done', 'error', 'canceled'].includes(t.status)).slice(-300).map(publicTask);
+    const list = [...tasks.values()].slice(-400).map(storedTask);
     await mkdir(path.dirname(tasksFile()), { recursive: true }).catch(() => {});
     await writeFile(tasksFile() + '.tmp', JSON.stringify(list)).then(() => rename(tasksFile() + '.tmp', tasksFile())).catch(() => {});
   }, 400);
 }
+let tasksLoaded = false;
 async function loadTasks() {
+  tasksLoaded = true;
   try {
-    for (const t of JSON.parse(await readFile(tasksFile(), 'utf8'))) tasks.set(t.taskId, { ...t, restored: true });
+    for (const t of JSON.parse(await readFile(tasksFile(), 'utf8'))) {
+      // Anything that was mid-flight when the app last closed is marked paused so it can resume.
+      const status = ['running', 'queued', 'paused'].includes(t.status) ? 'paused' : t.status;
+      const phase = status === 'paused' ? 'paused' : (t.status === 'done' ? 'done' : t.status);
+      tasks.set(t.taskId, { ...t, status, phase, speed: 0, restored: true });
+    }
   } catch {}
 }
 let lastEmit = 0;
@@ -104,28 +127,124 @@ function pump() {
   next.forEach(start);
 }
 
+// For a resumed/restored task, rebuild the download source: yt-dlp needs only url + format (it
+// continues its own .part file); the in-page parsers need fresh, non-expired stream URLs.
+async function resolveSource(task) {
+  if (task.engine === 'ytdlp') {
+    if (!task.platformRef) task.platformRef = platformOf(task.url);
+    if (!task.format && task.choice) task.format = task.choice.format;
+    if (!task.format) { const info = await parseLink(task.url); task.format = matchChoice(info, task).format; }
+    return;
+  }
+  if (task.choice && task.choice.streams) return; // fresh choice already in memory
+  const platform = platformOf(task.url);
+  const info = await sites[platform.id].parse(task.url, { onChallenge: (m) => send('parse:challenge', m) });
+  const full = { ...info, platform: platform.id, platformName: platform.name };
+  task.choice = matchChoice(full, task);
+  task.label = task.choice.label;
+  if (!task.thumbnail) task.thumbnail = info.thumbnail;
+}
+// Pick the choice that matches what the user originally selected (height + codec + kind).
+function matchChoice(info, task) {
+  const want = task.choiceSel || { height: task.choice?.height, codec: task.codec, audio: task.choice?.audio, images: task.choice?.images };
+  const choices = info.choices;
+  if (want?.images) return choices.find((c) => c.images) || choices[0];
+  if (want?.audio) return choices.find((c) => c.audio) || choices[0];
+  const videos = choices.filter((c) => !c.audio && !c.images);
+  if (!videos.length) return choices[0];
+  const byHeight = videos.filter((c) => c.height === want?.height);
+  return (byHeight.find((c) => c.codec === want?.codec) || byHeight[0] || videos.find((c) => c.best) || videos[0]);
+}
+
 async function start(task) {
-  task.status = 'running'; task.phase = 'preparing'; task.error = ''; task.downloaded = 0; task.total = 0; task.speed = 0;
+  task.status = 'running'; task.phase = 'preparing'; task.error = ''; task.speed = 0;
+  task.downloaded = 0; task.total = task.choice?.size || task.total || 0;
   emit(task, true);
   const settings = getSettings();
   task.dir = settings.subfolderByPlatform ? path.join(settings.downloadDir, task.platformName.replace(/\s/g, '')) : settings.downloadDir;
   try {
     await mkdir(task.dir, { recursive: true });
-    const onProgress = (p) => { Object.assign(task, p); emit(task, p.phase === 'merging'); };
+    await resolveSource(task);
+    if (task.status === 'canceled') return;
+    const onProgress = (p) => { Object.assign(task, p); emit(task, p.phase === 'merging' || p.phase === 'transcoding'); };
     const register = (fn) => cancels.set(task.taskId, fn);
-    const file = task.engine === 'ytdlp'
-      ? await ytdlp.download({ url: task.url, format: task.choice.format, dir: task.dir, platformRef: task.platformRef }, onProgress, register)
+    const extras = { cover: settings.saveCover, subtitle: settings.saveSubtitle, danmaku: settings.saveDanmaku && task.platform === 'bilibili' };
+    let file = task.engine === 'ytdlp'
+      ? await ytdlp.download({ url: task.url, format: task.format, dir: task.dir, platformRef: task.platformRef, extras }, onProgress, register)
       : await native.download(task, onProgress, register);
     if (task.status === 'canceled') return;
-    task.status = 'done'; task.phase = 'done'; task.file = file; task.speed = 0;
+    file = await postProcess(task, file, settings, onProgress);
+    task.status = 'done'; task.phase = 'done'; task.file = file; task.speed = 0; task.error = '';
     if (task.total) task.downloaded = task.total;
+    notifyDone(task);
   } catch (error) {
-    if (task.status !== 'canceled') { task.status = 'error'; task.error = String(error.message || error).slice(0, 500); }
+    // A task paused by quitting keeps its paused state so it resumes next launch.
+    if (!['canceled', 'paused'].includes(task.status)) { task.status = 'error'; task.phase = 'error'; task.error = String(error.message || error).slice(0, 500); }
   } finally {
     cancels.delete(task.taskId);
     emit(task, true); persist(); pump();
   }
 }
+
+// Save the cover (native platforms — yt-dlp writes its own) and optionally re-encode to H.264.
+async function postProcess(task, file, settings, onProgress) {
+  if (!file || task.choice?.images) return file;
+  if (settings.saveCover && task.engine === 'native' && task.thumbnail) {
+    await media.saveCover(task.thumbnail, task.choice?.headers || {}, file).catch(() => {});
+  }
+  const codec = task.choice?.codec || task.codec || '';
+  if (settings.transcodeH264 && media.NEEDS_TRANSCODE.has(codec)) {
+    onProgress({ phase: 'transcoding', downloaded: 0, total: 0, speed: 0 });
+    const register = (fn) => cancels.set(task.taskId, fn);
+    file = await media.transcodeToH264(file, task.duration || 0, (ratio) => onProgress({ phase: 'transcoding', downloaded: Math.round(ratio * 100), total: 100, speed: 0 }), register);
+    task.codec = 'H.264';
+    if (task.choice) task.choice.codec = 'H.264';
+  }
+  return file;
+}
+
+function notifyDone(task) {
+  if (!getSettings().notifyOnDone || !Notification.isSupported()) return;
+  const note = new Notification({ title: '下载完成', body: task.title, icon: ICON, silent: false });
+  note.on('click', () => { if (task.file && existsSync(task.file)) shell.showItemInFolder(task.file); showMain(); });
+  note.show();
+}
+
+// Parse a link into full info (with stream URLs) kept in `parsed`; returns the stored entry.
+async function parseLink(text) {
+  const url = extractUrl(text);
+  if (!url) throw new Error('没有识别到链接，请粘贴视频的分享链接或网址。');
+  const platform = platformOf(url);
+  if (!platform) throw new Error('链接格式不正确。');
+  let info;
+  const onChallenge = (message) => send('parse:challenge', message);
+  if (platform.engine === 'native') info = { ...(await sites[platform.id].parse(url, { onChallenge })), engine: 'native', platform: platform.id, platformName: platform.name };
+  else {
+    try { info = await ytdlp.parse(url, platform); }
+    catch (error) {
+      const signedIn = (await loginStatus())[platform.id];
+      if (!platform.login || signedIn || !/Sign in to confirm|not a bot|login required|requires authentication|需要登录|请先登录/i.test(error.message)) throw error;
+      onChallenge(`${platform.name} 要求登录后才能解析：请在弹出的窗口中登录，登录完成后关闭窗口即可自动继续`);
+      await openLogin(platform);
+      if (!(await loginStatus())[platform.id]) throw new Error(`没有检测到 ${platform.name} 登录，已取消解析。`);
+      info = await ytdlp.parse(url, platform);
+    }
+  }
+  const HINTS = { bilibili: '登录 B 站后可下载 1080P 高码率，大会员账号可下载 4K / HDR / 杜比视界。', youtube: '登录 YouTube 后可减少「确认不是机器人」的拦截。' };
+  if (HINTS[platform.id] && !(await loginStatus())[platform.id]) info.hint = HINTS[platform.id];
+  const parseId = randomUUID();
+  const stored = { ...info, parseId, platformRef: platform };
+  parsed.set(parseId, stored);
+  if (parsed.size > 50) parsed.delete(parsed.keys().next().value);
+  return stored;
+}
+// Strip stream URLs before handing a parse result to the renderer.
+const publicParse = (info) => ({
+  parseId: info.parseId, url: info.url, title: info.title, author: info.author, duration: info.duration, thumbnail: info.thumbnail,
+  platform: info.platform, platformName: info.platformName, engine: info.engine, hint: info.hint || '',
+  choices: info.choices.map(({ id, label, detail, size, best, audio, images, codec, height, res }) =>
+    ({ id, label, detail, size, codec: codec || '', height: res || height || 0, best: !!best, audio: !!audio, images: !!images })),
+});
 
 // ---------- IPC ----------
 function handle(channel, fn) {
@@ -138,46 +257,19 @@ function handle(channel, fn) {
 function registerIpc() {
   handle('app:info', async () => ({ version, platforms: PLATFORMS.map(({ id, name, engine }) => ({ id, name, engine })) }));
 
-  handle('parse', async (text) => { parsing++; try { return await parseLink(text); } finally { parsing--; } });
-  async function parseLink(text) {
-    const url = extractUrl(text);
-    if (!url) throw new Error('没有识别到链接，请粘贴视频的分享链接或网址。');
-    const platform = platformOf(url);
-    if (!platform) throw new Error('链接格式不正确。');
-    let info;
-    const onChallenge = (message) => { if (main && !main.isDestroyed()) main.webContents.send('parse:challenge', message); };
-    if (platform.engine === 'native') info = { ...(await sites[platform.id].parse(url, { onChallenge })), engine: 'native', platform: platform.id, platformName: platform.name };
-    else {
-      try { info = await ytdlp.parse(url, platform); }
-      catch (error) {
-        // YouTube blocks many proxy IPs until someone signs in: open the sign-in window once, then retry.
-        const signedIn = (await loginStatus())[platform.id];
-        if (!platform.login || signedIn || !/Sign in to confirm|not a bot|login required|requires authentication|需要登录|请先登录/i.test(error.message)) throw error;
-        onChallenge(`${platform.name} 要求登录后才能解析：请在弹出的窗口中登录，登录完成后关闭窗口即可自动继续`);
-        await openLogin(platform);
-        if (!(await loginStatus())[platform.id]) throw new Error(`没有检测到 ${platform.name} 登录，已取消解析。`);
-        info = await ytdlp.parse(url, platform);
-      }
-    }
-    const HINTS = { bilibili: '登录 B 站后可下载 1080P 高码率，大会员账号可下载 4K / HDR / 杜比视界。', youtube: '登录 YouTube 后可减少「确认不是机器人」的拦截。' };
-    if (HINTS[platform.id] && !(await loginStatus())[platform.id]) info.hint = HINTS[platform.id];
-    const parseId = randomUUID();
-    parsed.set(parseId, { ...info, platformRef: platform });
-    if (parsed.size > 50) parsed.delete(parsed.keys().next().value);
-    return {
-      parseId, url: info.url, title: info.title, author: info.author, duration: info.duration, thumbnail: info.thumbnail,
-      platform: info.platform, platformName: info.platformName, engine: info.engine, hint: info.hint || '',
-      choices: info.choices.map(({ id, label, detail, size, best, audio, images, codec, height, res }) => ({ id, label, detail, size, codec: codec || '', height: res || height || 0, best: !!best, audio: !!audio, images: !!images })),
-    };
-  }
+  handle('parse', async (text) => { parsing++; try { return publicParse(await parseLink(text)); } finally { parsing--; } });
 
-  // Batch: expand a playlist / collection link into its video links.
+  // Batch: expand a playlist / collection / author page into its video links.
   handle('batch:expand', async (text) => {
     const url = extractUrl(text);
     const platform = url && platformOf(url);
-    if (!platform || platform.engine !== 'ytdlp') throw new Error('只有 yt-dlp 支持的平台可以展开合集。');
+    if (!platform) throw new Error('链接格式不正确。');
     parsing++;
-    try { return await ytdlp.listEntries(url, platform); } finally { parsing--; }
+    try {
+      if (author.isAuthorPage(url, platform.id)) return await author.expandAuthor(url, platform, { onProgress: (n) => send('batch:expandProgress', n) });
+      if (platform.engine !== 'ytdlp') throw new Error(`${platform.name}只能展开作者主页，请粘贴作者主页链接。`);
+      return await ytdlp.listEntries(url, platform);
+    } finally { parsing--; }
   });
 
   handle('download', async (parseId, choiceId) => {
@@ -187,6 +279,7 @@ function registerIpc() {
     const task = {
       taskId: randomUUID(), id: info.id, title: info.title, author: info.author, platform: info.platform, platformName: info.platformName,
       thumbnail: info.thumbnail, url: info.url, engine: info.engine, platformRef: info.platformRef, choice, label: choice.label,
+      codec: choice.codec || '', duration: info.duration || 0, format: info.engine === 'ytdlp' ? choice.format : '',
       status: 'queued', phase: 'queued', downloaded: 0, total: choice.size || 0, speed: 0, createdAt: Date.now(),
     };
     tasks.set(task.taskId, task);
@@ -206,8 +299,12 @@ function registerIpc() {
   });
   handle('task:retry', async (id) => {
     const task = tasks.get(id);
-    if (!task || task.restored || !task.choice) throw new Error('这条记录来自上次运行，请重新解析链接后下载。');
-    if (['error', 'canceled'].includes(task.status)) { task.status = 'queued'; emit(task, true); pump(); }
+    if (!task) return;
+    if (!canResume(task)) throw new Error('这条记录无法继续，请重新解析链接后下载。');
+    // Re-parse happens in start(); clear the stale in-memory choice for native so it is refreshed.
+    if (task.restored && task.engine === 'native') task.choice = null;
+    task.status = 'queued'; task.phase = 'queued'; task.error = ''; task.restored = false;
+    emit(task, true); pump();
   });
   handle('task:remove', async (id) => {
     const task = tasks.get(id);
@@ -293,6 +390,49 @@ function showLogin(platform) {
   });
 }
 
+function showMain() {
+  if (!main || main.isDestroyed()) { createMain(); return; }
+  if (main.isMinimized()) main.restore();
+  main.show(); main.focus();
+}
+
+let tray = null;
+function createTray() {
+  if (tray) return;
+  try { tray = new Tray(ICON); } catch { return; }
+  tray.setToolTip('小金下载器');
+  const menu = Menu.buildFromTemplate([
+    { label: '显示主界面', click: showMain },
+    { label: '打开下载文件夹', click: () => { mkdir(getSettings().downloadDir, { recursive: true }).then(() => shell.openPath(getSettings().downloadDir)); } },
+    { type: 'separator' },
+    { label: '退出小金下载器', click: () => realQuit() },
+  ]);
+  tray.setContextMenu(menu);
+  tray.on('double-click', showMain);
+  tray.on('click', showMain);
+}
+
+// Mark unfinished downloads as paused and write the list to disk right away (the app is
+// about to exit, so the debounced save would not get a chance to run). They resume next launch.
+function pauseAllForQuit() {
+  if (!tasksLoaded) return; // nothing loaded yet: never overwrite the saved list with an empty one
+  for (const t of tasks.values()) if (t.status === 'running' || t.status === 'queued') { t.status = 'paused'; t.phase = 'paused'; t.speed = 0; }
+  clearTimeout(saveTimer);
+  try {
+    require('node:fs').mkdirSync(path.dirname(tasksFile()), { recursive: true });
+    require('node:fs').writeFileSync(tasksFile(), JSON.stringify([...tasks.values()].slice(-400).map(storedTask)));
+  } catch {}
+}
+
+// A real quit: pause downloads (they resume next launch) and let the app exit.
+function realQuit() {
+  quitting = true;
+  pauseAllForQuit();
+  for (const fn of cancels.values()) try { fn(); } catch {}
+  if (main && !main.isDestroyed()) main.close();
+  app.quit();
+}
+
 function createMain() {
   mainOpened = true;
   main = new BrowserWindow({ width: 1180, height: 800, minWidth: 900, minHeight: 620, title: '小金下载器', icon: ICON, show: false,
@@ -302,24 +442,44 @@ function createMain() {
   secureWindow(main);
   main.loadFile(path.join(__dirname, 'ui', 'index.html'));
   main.once('ready-to-show', () => { main.show(); main.focus(); });
-  if (TEST && process.env.XJ_SHOT) main.webContents.once('did-finish-load', () => require('../tests/shot.cjs')(main, process.env.XJ_SHOT, () => { quitting = true; app.quit(); }));
+  if (TEST && process.env.XJ_SHOT) main.webContents.once('did-finish-load', () => require(path.resolve(__dirname, '..', process.env.XJ_SHOT_SCRIPT || 'tests/shot.cjs'))(main, process.env.XJ_SHOT, () => { quitting = true; app.quit(); }));
   main.on('close', (event) => {
+    if (quitting) { pauseAllForQuit(); for (const fn of cancels.values()) try { fn(); } catch {} return; }
+    // Default: closing the window hides to the tray and keeps downloading in the background.
+    if (getSettings().closeToTray && !TEST) {
+      event.preventDefault();
+      main.hide();
+      if (!trayHintShown) { trayHintShown = true; notifyTrayHint(); }
+      return;
+    }
     const running = [...tasks.values()].some((t) => t.status === 'running' || t.status === 'queued');
-    if (running && !quitting) {
-      const choice = dialog.showMessageBoxSync(main, { type: 'question', buttons: ['退出并取消下载', '继续下载'], defaultId: 1, cancelId: 1, title: '小金下载器', message: '还有任务正在下载，确定要退出吗？' });
+    if (running) {
+      const detail = getSettings().autoResume ? '未完成的任务会在下次启动时自动继续下载。' : '未完成的任务会暂停，下次可在「下载任务」里点继续。';
+      const choice = dialog.showMessageBoxSync(main, { type: 'question', buttons: ['退出', '继续下载'], defaultId: 1, cancelId: 1, title: '小金下载器', message: '还有任务正在下载，确定要退出吗？', detail });
       if (choice === 1) { event.preventDefault(); return; }
     }
     quitting = true;
+    pauseAllForQuit();
     for (const fn of cancels.values()) try { fn(); } catch {}
   });
   main.on('closed', () => { main = null; });
 }
 
-app.on('second-instance', () => { if (main) { if (main.isMinimized()) main.restore(); main.show(); main.focus(); } });
+let trayHintShown = false;
+function notifyTrayHint() {
+  if (!Notification.isSupported()) return;
+  const note = new Notification({ title: '小金下载器仍在后台运行', body: '下载会继续进行。点击托盘图标可重新打开，或在设置里改为关闭即退出。', icon: ICON });
+  note.on('click', showMain);
+  note.show();
+}
+
+app.on('second-instance', showMain);
+app.on('activate', showMain);
+app.on('before-quit', () => { if (!quitting) { quitting = true; pauseAllForQuit(); } });
 // While switching from the activation window to the main window there is briefly no window
 // open; only quit once the main window existed (or activation was abandoned).
 let mainOpened = false;
-app.on('window-all-closed', () => { if (mainOpened || quitting) app.quit(); });
+app.on('window-all-closed', () => { if (quitting || !getSettings().closeToTray) app.quit(); });
 
 app.whenReady().then(async () => {
   await loadActivation().catch(() => {}); // a read error must never block startup; it just means not activated
@@ -330,5 +490,11 @@ app.whenReady().then(async () => {
   registerIpc();
   await engineUpdate.applyStaged();
   createMain();
+  createTray();
+  // Continue anything that was still downloading when the app last closed.
+  if (getSettings().autoResume) {
+    for (const t of tasks.values()) if (t.status === 'paused' && canResume(t)) { t.status = 'queued'; t.phase = 'queued'; t.restored = t.engine === 'native' ? t.restored : false; }
+    pump();
+  }
   main.webContents.once('did-finish-load', () => setTimeout(() => startupUpdates().catch(() => {}), 4000));
 });

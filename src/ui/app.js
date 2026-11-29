@@ -231,10 +231,29 @@ function renderBatch() {
     return `<li title="${esc(i.url)}">${mark(i.id)}<div class="bt"><b>${esc(i.title || i.url)}</b><span>${esc(i.note || (i.title ? i.url : i.name))}</span></div><span class="bstate ${cls}">${esc(i.state === 'failed' ? '失败' : text)}</span></li>`;
   }).join('');
 }
+// Author homepages, channels and playlists expand into their videos instead of downloading directly.
+const EXPANDABLE = [/douyin\.com\/user\//, /kuaishou\.com\/profile\//, /xiaohongshu\.com\/user\/profile\//,
+  /youtube\.com\/(playlist\?|channel\/|@|c\/|user\/)/i, /youtube\.com\/.*[?&]list=/i, /youtu\.?be.*[?&]list=/i,
+  /bilibili\.com\/(space|list|medialist)/i, /space\.bilibili\.com/i, /x\.com\/[^/]+\/?$/i, /twitter\.com\/[^/]+\/?$/i];
+const isExpandable = (url) => EXPANDABLE.some((re) => re.test(url));
+async function expandItem(item) {
+  item.state = 'expanding'; item.note = ''; renderBatch();
+  const stop = api.onExpandProgress((n) => { item.note = `正在收集作品… 已找到 ${n} 个`; renderBatch(); });
+  try {
+    const list = await api.expandPlaylist(item.url);
+    const known = new Set(batch.items.map((i) => i.url));
+    const fresh = list.entries.filter((e) => !known.has(e.url));
+    const index = batch.items.indexOf(item);
+    batch.items.splice(index + 1, 0, ...fresh.map((e) => ({ url: e.url, title: e.title, state: 'waiting', ...(findLink(e.url) || { id: item.id, name: item.name }) })));
+    item.state = 'expanded'; item.title = list.title || item.title; item.note = `已展开为 ${fresh.length} 个视频`;
+  } catch (inner) { item.state = 'failed'; item.note = clean(inner.message).split('\n')[0]; }
+  finally { stop(); }
+}
 async function batchWorker() {
   while (!batch.stopping) {
     const item = batch.items.find((i) => i.state === 'waiting');
     if (!item) break;
+    if (isExpandable(item.url)) { await expandItem(item); renderBatch(); continue; }
     item.state = 'parsing'; item.note = ''; renderBatch();
     try {
       const info = await api.parse(item.url);
@@ -244,17 +263,8 @@ async function batchWorker() {
       item.state = 'queued'; item.note = `${choice.label}${choice.codec ? ' · ' + choice.codec : ''}`;
     } catch (error) {
       const message = clean(error.message);
-      if (/^这是合集或播放列表/.test(message)) {
-        item.state = 'expanding'; renderBatch();
-        try {
-          const list = await api.expandPlaylist(item.url);
-          const known = new Set(batch.items.map((i) => i.url));
-          const fresh = list.entries.filter((e) => !known.has(e.url));
-          const index = batch.items.indexOf(item);
-          batch.items.splice(index + 1, 0, ...fresh.map((e) => ({ url: e.url, title: e.title, state: 'waiting', ...(findLink(e.url) || { id: item.id, name: item.name }) })));
-          item.state = 'expanded'; item.title = list.title || item.title; item.note = `合集已展开为 ${fresh.length} 个视频`;
-        } catch (inner) { item.state = 'failed'; item.note = clean(inner.message).split('\n')[0]; }
-      } else { item.state = 'failed'; item.note = message.split('\n')[0]; }
+      if (/^这是合集或播放列表/.test(message)) await expandItem(item);
+      else { item.state = 'failed'; item.note = message.split('\n')[0]; }
     }
     renderBatch();
   }
@@ -297,9 +307,11 @@ function phaseText(t) {
   if (t.status === 'queued') return '排队中';
   if (t.status === 'done') return '已完成';
   if (t.status === 'canceled') return '已取消';
+  if (t.status === 'paused') return '已暂停 · 可继续';
   if (t.status === 'error') return '失败：' + t.error;
   if (t.phase === 'preparing') return '准备中…';
   if (t.phase === 'merging') return '正在无损合并音视频…';
+  if (t.phase === 'transcoding') return `正在转码为 H.264${t.total ? ' · ' + Math.min(100, t.downloaded).toFixed(0) + '%' : '…'}`;
   const pct = t.total ? Math.min(100, (t.downloaded / t.total) * 100).toFixed(1) + '%' : '';
   const sp = t.speed ? size(t.speed) + '/s' : '';
   const eta = t.speed && t.total > t.downloaded ? '剩余 ' + clock((t.total - t.downloaded) / t.speed) : '';
@@ -315,9 +327,10 @@ function taskHtml(t) {
   const actions = [];
   if (t.status === 'done') actions.push(['open', ICON.play, '打开'], ['reveal', ICON.folder, '在文件夹中显示']);
   if (ACTIVE(t)) actions.push(['cancel', ICON.stop, '取消']);
-  if (t.status === 'error' || t.status === 'canceled') actions.push(['retry', ICON.retry, '重试']);
+  if (t.status === 'paused' && t.resumable) actions.push(['retry', ICON.play, '继续下载']);
+  else if ((t.status === 'error' || t.status === 'canceled') && t.resumable) actions.push(['retry', ICON.retry, '重试']);
   if (t.status !== 'running') actions.push(['remove', ICON.trash, '删除记录（不删除文件）']);
-  const indeterminate = t.status === 'running' && (!t.total || t.phase === 'merging' || t.phase === 'preparing');
+  const indeterminate = t.status === 'running' && (!t.total || t.phase === 'merging' || t.phase === 'preparing' || t.phase === 'transcoding');
   const pct = t.total ? Math.min(100, (t.downloaded / t.total) * 100) : 0;
   const thumb = t.thumbnail ? `<img src="${esc(t.thumbnail.replace(/^http:\/\//, 'https://'))}" alt="" referrerpolicy="no-referrer">` : '';
   return `<span class="tthumb">${thumb}${mark(t.platform)}</span>
@@ -408,6 +421,7 @@ function renderSettings() {
   $('subfolder').checked = settings.subfolderByPlatform;
   $('autoUpdate').checked = settings.autoCheckUpdate !== false;
   $('compatCodec').checked = settings.codecMode !== 'efficient';
+  for (const key of ['saveCover', 'saveSubtitle', 'saveDanmaku', 'transcodeH264', 'closeToTray', 'notifyOnDone', 'autoResume']) $(key).checked = !!settings[key];
   document.querySelectorAll('input[name=proxy]').forEach((r) => { r.checked = r.value === settings.proxyMode; });
   $('proxyUrl').hidden = settings.proxyMode !== 'custom';
   $('proxyUrl').value = settings.proxyUrl || '';
@@ -424,6 +438,9 @@ $('concurrency').addEventListener('change', () => save({ concurrency: Number($('
 $('subfolder').addEventListener('change', () => save({ subfolderByPlatform: $('subfolder').checked }));
 $('autoUpdate').addEventListener('change', () => save({ autoCheckUpdate: $('autoUpdate').checked }));
 $('compatCodec').addEventListener('change', () => save({ codecMode: $('compatCodec').checked ? 'compatible' : 'efficient' }));
+for (const key of ['saveCover', 'saveSubtitle', 'saveDanmaku', 'transcodeH264', 'closeToTray', 'notifyOnDone', 'autoResume']) {
+  $(key).addEventListener('change', () => save({ [key]: $(key).checked }));
+}
 document.querySelectorAll('input[name=proxy]').forEach((r) => r.addEventListener('change', () => save({ proxyMode: r.value })));
 $('proxyUrl').addEventListener('change', () => save({ proxyUrl: $('proxyUrl').value }));
 

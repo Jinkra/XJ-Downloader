@@ -30,5 +30,6 @@ contextBridge.exposeInMainWorld('xj', {
   onUpdateProgress: (fn) => { const h = (_e, p) => fn(p); ipcRenderer.on('update:progress', h); return () => ipcRenderer.off('update:progress', h); },
   openExternal: call('open:external'),
   onChallenge: (fn) => { const h = (_e, m) => fn(m); ipcRenderer.on('parse:challenge', h); return () => ipcRenderer.off('parse:challenge', h); },
+  onExpandProgress: (fn) => { const h = (_e, n) => fn(n); ipcRenderer.on('batch:expandProgress', h); return () => ipcRenderer.off('batch:expandProgress', h); },
   onTask: (fn) => { const h = (_e, t) => fn(t); ipcRenderer.on('task:update', h); return () => ipcRenderer.off('task:update', h); },
 });

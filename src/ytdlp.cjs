@@ -154,13 +154,30 @@ async function listEntries(url, platform, limit = 500) {
 }
 
 // Download one choice; reports progress as { phase, downloaded, total, speed }.
+// Subtitle / cover / danmaku flags from the user's settings (task.extras).
+function extraArgs(extras = {}, platformId) {
+  const args = [];
+  if (extras.cover) args.push('--write-thumbnail', '--convert-thumbnails', 'jpg');
+  const langs = [];
+  if (extras.subtitle) langs.push('zh-Hans', 'zh-Hant', 'zh', 'zh-CN', 'en');
+  if (extras.danmaku && platformId === 'bilibili') langs.push('danmaku');
+  if (langs.length) {
+    args.push('--write-subs', '--sub-langs', langs.join(','));
+    if (extras.subtitle) args.push('--write-auto-subs');
+    // Convert timed text to SRT, but leave Bilibili danmaku as its original XML.
+    if (extras.subtitle && !(extras.danmaku && platformId === 'bilibili')) args.push('--convert-subs', 'srt');
+  }
+  return args;
+}
+
 async function download(task, onProgress, register) {
   const exe = await ensureYtdlp();
   const { args, env } = await baseArgs(task.url, task.platformRef);
   const streams = new Map();
   let file = '';
   const template = 'download:XJP|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(info.format_id)s';
-  const runArgs = [...args, '-f', task.format, '--merge-output-format', 'mp4/mkv', '-N', '8', '--no-mtime', '--windows-filenames',
+  const runArgs = [...args, '-f', task.format, '--merge-output-format', 'mp4/mkv', '-N', '8', '--no-mtime', '--windows-filenames', '--continue',
+    ...extraArgs(task.extras, task.platformRef && task.platformRef.id),
     '--newline', '--progress', '--progress-template', template, '--no-simulate', '--print', 'after_move:XJFILE|%(filepath)s',
     '-P', task.dir, '-o', '%(title).120B [%(id)s].%(ext)s', task.url];
   const job = run(exe, runArgs, env, {
