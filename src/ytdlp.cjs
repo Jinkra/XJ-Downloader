@@ -3,6 +3,8 @@ const { spawn } = require('node:child_process');
 const { ensureYtdlp, jsRuntime, ffmpeg } = require('./tools.cjs');
 const { cookieFile } = require('./platforms.cjs');
 const { proxyFor } = require('./settings.cjs');
+const { resolutionLabel } = require('./quality.cjs');
+const fps = (f) => (f.fps > 30 ? ` ${Math.round(f.fps)}fps` : '');
 
 async function baseArgs(url, platform) {
   const args = ['--no-playlist', '--no-warnings', '--encoding', 'utf-8', '--ffmpeg-location', ffmpeg()];
@@ -88,7 +90,7 @@ function buildChoices(info) {
   if (pickedVideo || video.length) {
     const v = pickedVideo || video[video.length - 1];
     choices.push({
-      id: 'best', format: 'bv*+ba/b', best: true, height: v.height, label: `原画 · ${v.height}p${v.fps > 30 ? v.fps : ''}`,
+      id: 'best', format: 'bv*+ba/b', best: true, height: v.height, label: `原画 · ${resolutionLabel(v.width, v.height)}${fps(v)}`,
       detail: [codecName(v.vcodec), picked.length > 1 ? codecName(picked.find((f) => f !== v)?.acodec) : codecName(v.acodec)].filter(Boolean).join(' + '),
       size: picked.reduce((s, f) => s + sizeOf(f), 0),
     });
@@ -99,17 +101,19 @@ function buildChoices(info) {
     const candidates = video.filter((f) => f.height === h).sort((a, b) => (b.tbr || 0) - (a.tbr || 0));
     const v = candidates[0];
     const muxed = v.acodec && v.acodec !== 'none';
-    choices.push({ id: 'h' + h, format: `bv*[height=${h}]+ba/b[height=${h}]`, height: h, label: `${h}p${v.fps > 30 ? v.fps : ''}`,
+    choices.push({ id: 'h' + h, format: `bv*[height=${h}]+ba/b[height=${h}]`, height: h, label: `${resolutionLabel(v.width, v.height)}${fps(v)}`,
       detail: codecName(v.vcodec), size: sizeOf(v) + (muxed ? 0 : sizeOf(bestAudio)) });
   }
   if (video.some((f) => codecName(f.vcodec) === 'H.264') && choices[0] && choices[0].detail && !choices[0].detail.startsWith('H.264')) {
     const best264 = video.filter((f) => codecName(f.vcodec) === 'H.264').sort((a, b) => b.height - a.height || (b.tbr || 0) - (a.tbr || 0))[0];
     choices.splice(1, 0, { id: 'h264', format: 'bv*[vcodec^=avc]+ba[acodec^=mp4a]/bv*[vcodec^=avc]+ba/b', height: best264.height,
-      label: `兼容模式 · ${best264.height}p`, detail: 'H.264，旧播放器也能播放', size: sizeOf(best264) + sizeOf(bestAudio) });
+      label: `兼容模式 · ${resolutionLabel(best264.width, best264.height)}`, detail: 'H.264，旧播放器也能播放', size: sizeOf(best264) + sizeOf(bestAudio) });
   }
   if (bestAudio) choices.push({ id: 'audio', format: 'ba/b', audio: true, label: '仅音频 · 原始音轨', detail: codecName(bestAudio.acodec), size: sizeOf(bestAudio) });
   if (!choices.length) choices.push({ id: 'best', format: 'b', best: true, label: '默认画质', detail: '', size: sizeOf(info) });
-  return choices.slice(0, 8);
+  const audioChoice = choices.find((c) => c.audio);
+  const list = choices.filter((c) => !c.audio).slice(0, 8);
+  return audioChoice ? [...list, audioChoice] : list;
 }
 
 async function parse(url, platform) {
@@ -158,19 +162,4 @@ async function download(task, onProgress, register) {
   return file;
 }
 
-async function selfUpdate() {
-  const exe = await ensureYtdlp();
-  const env = { ...process.env, PYTHONUTF8: '1' };
-  const proxy = await proxyFor('https://github.com/');
-  const args = ['-U', ...(proxy ? ['--proxy', proxy] : [])];
-  return new Promise((resolve, reject) => {
-    const child = spawn(exe, args, { env, windowsHide: true });
-    let out = '';
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { out += d; });
-    child.on('error', reject);
-    child.on('close', (code) => (code === 0 ? resolve(out.trim().split('\n').pop()) : reject(new Error(friendlyError(out) || '更新失败，请检查网络。'))));
-  });
-}
-
-module.exports = { parse, download, selfUpdate, kill, friendlyError };
+module.exports = { parse, download, kill, friendlyError };

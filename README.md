@@ -39,6 +39,18 @@
 
 海外平台需要代理。默认跟随 Windows 系统代理，也可以改为自定义地址，例如 `http://127.0.0.1:7890`。
 
+## 更新
+
+- **解析引擎**：每次启动在后台检查 yt-dlp 新版本，有更新就静默下载替换。也可以在设置里点「立即更新」。
+- **软件本身**：启动时检查 GitHub Releases，发现新版本时弹窗提示，由你决定是否下载。下载完成后自动安装并重启。可在设置中关闭启动检查。
+- **线路**：GitHub 直连、GHFast、GH-Proxy、GH-Proxy CDN、Dpik 加速。先并行测速，选最快的一条，失败自动切换到下一条。下载后做 SHA-256 校验。软件更新清单用 ed25519 签名，加速线路无法伪造更新包。
+
+### 发布新版本
+
+1. 修改 `package.json` 的版本号，提交后推送同名标签，例如 `v1.1.0`。
+2. GitHub Actions（`.github/workflows/windows-release.yml`）会自动构建安装包，签名更新清单，然后发布到 Releases。
+3. 首次发布前，需要在仓库 Settings → Secrets and variables → Actions 中添加 `XJ_UPDATE_SIGNING_KEY`。它的值是 `scripts/create-signing-key.cjs` 生成的私钥文件内容。私钥不要提交到仓库。
+
 ## 实现
 
 参考了以下开源项目和 SnapAny 的下载流程：

@@ -28,13 +28,15 @@ function normalise(aweme) {
     variants.push({
       urls: uniq(list || []), width: addr.width || b.width || 0, height: addr.height || b.height || 0,
       bitrate: b.bit_rate || b.bitRate || 0, size: addr.data_size || b.dataSize || 0,
-      h265: Boolean(b.is_h265 || b.isH265 || b.is_bytevc1 || b.isBytevc1),
+      h265: Boolean(b.is_h265 || b.isH265 || b.is_bytevc1 || b.isBytevc1), trusted: true,
     });
   }
   const main = v.play_addr || v.playAddr;
   if (main) {
     const list = Array.isArray(main) ? main.map((a) => a.src) : main.url_list;
-    variants.push({ urls: uniq((list || []).map((u) => u.replace('/playwm/', '/play/'))), width: v.width || main.width || 0, height: v.height || main.height || 0, bitrate: 0, size: main.data_size || 0 });
+    // play_addr carries no dimensions of its own; the video's size is only a guess for it.
+    variants.push({ urls: uniq((list || []).map((u) => u.replace('/playwm/', '/play/'))), width: main.width || (variants.length ? 0 : v.width) || 0,
+      height: main.height || (variants.length ? 0 : v.height) || 0, bitrate: 0, size: main.data_size || 0 });
   }
   const choices = videoChoices(variants, HEADERS);
   const images = (aweme.images || []).map((img) => {

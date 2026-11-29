@@ -9,11 +9,13 @@ const defaults = () => ({
   proxyUrl: '',
   concurrency: 3,
   subfolderByPlatform: false,
+  autoCheckUpdate: true,
 });
 let current = null;
 
 async function loadSettings() {
   try { current = { ...defaults(), ...JSON.parse((await readFile(file(), 'utf8')).replace(/^\uFEFF/, '')) }; } catch { current = defaults(); }
+  await applyProxy();
   return current;
 }
 const getSettings = () => ({ ...current });
@@ -29,12 +31,20 @@ async function saveSettings(patch) {
   }
   if (Number.isInteger(patch.concurrency)) next.concurrency = Math.min(6, Math.max(1, patch.concurrency));
   if (typeof patch.subfolderByPlatform === 'boolean') next.subfolderByPlatform = patch.subfolderByPlatform;
+  if (typeof patch.autoCheckUpdate === 'boolean') next.autoCheckUpdate = patch.autoCheckUpdate;
   current = next;
+  await applyProxy();
   await mkdir(path.dirname(file()), { recursive: true });
   const temp = file() + '.tmp';
   await writeFile(temp, JSON.stringify(current, null, 2));
   await rename(temp, file());
   return getSettings();
+}
+
+// Update checks use Electron's network stack, so it follows the same proxy choice.
+async function applyProxy() {
+  const config = current.proxyMode === 'none' ? { mode: 'direct' } : current.proxyMode === 'custom' && current.proxyUrl ? { proxyRules: current.proxyUrl } : { mode: 'system' };
+  await session.defaultSession.setProxy(config).catch(() => {});
 }
 
 // Translate the proxy setting into a URL that yt-dlp understands ('' = direct).

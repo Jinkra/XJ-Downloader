@@ -33,6 +33,9 @@ module.exports = async function shot(win, dir, quit) {
       await wait(1200);
       await save('5-' + view);
     }
+    await js(`showUpdate({ version: '1.1.0', current: '1.0.0', size: 180000000, installable: true, notes: '- 示例：新增批量下载\\n- 示例：修复若干问题' })`);
+    await wait(800);
+    await save('6-update');
   } catch (error) { log('error', error.message); }
   quit();
 };

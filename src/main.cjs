@@ -10,6 +10,8 @@ const { PLATFORMS, extractUrl, platformOf, loginStatus, clearLogin, SITE_PARTITI
 const ytdlp = require('./ytdlp.cjs');
 const native = require('./downloader.cjs');
 const tools = require('./tools.cjs');
+const engineUpdate = require('./engine-update.cjs');
+const appUpdate = require('./app-update.cjs');
 const sites = { douyin: require('./sites/douyin.cjs'), kuaishou: require('./sites/kuaishou.cjs'), xiaohongshu: require('./sites/xiaohongshu.cjs') };
 
 const { version } = require('../package.json');
@@ -136,7 +138,8 @@ function handle(channel, fn) {
 function registerIpc() {
   handle('app:info', async () => ({ version, platforms: PLATFORMS.map(({ id, name, engine }) => ({ id, name, engine })) }));
 
-  handle('parse', async (text) => {
+  handle('parse', async (text) => { parsing++; try { return await parseLink(text); } finally { parsing--; } });
+  async function parseLink(text) {
     const url = extractUrl(text);
     if (!url) throw new Error('没有识别到链接，请粘贴视频的分享链接或网址。');
     const platform = platformOf(url);
@@ -144,16 +147,29 @@ function registerIpc() {
     let info;
     const onChallenge = (message) => { if (main && !main.isDestroyed()) main.webContents.send('parse:challenge', message); };
     if (platform.engine === 'native') info = { ...(await sites[platform.id].parse(url, { onChallenge })), engine: 'native', platform: platform.id, platformName: platform.name };
-    else info = await ytdlp.parse(url, platform);
+    else {
+      try { info = await ytdlp.parse(url, platform); }
+      catch (error) {
+        // YouTube blocks many proxy IPs until someone signs in: open the sign-in window once, then retry.
+        const signedIn = (await loginStatus())[platform.id];
+        if (!platform.login || signedIn || !/Sign in to confirm|not a bot|login required|requires authentication|需要登录|请先登录/i.test(error.message)) throw error;
+        onChallenge(`${platform.name} 要求登录后才能解析：请在弹出的窗口中登录，登录完成后关闭窗口即可自动继续`);
+        await openLogin(platform);
+        if (!(await loginStatus())[platform.id]) throw new Error(`没有检测到 ${platform.name} 登录，已取消解析。`);
+        info = await ytdlp.parse(url, platform);
+      }
+    }
+    const HINTS = { bilibili: '登录 B 站后可下载 1080P 高码率，大会员账号可下载 4K / HDR / 杜比视界。', youtube: '登录 YouTube 后可减少「确认不是机器人」的拦截。' };
+    if (HINTS[platform.id] && !(await loginStatus())[platform.id]) info.hint = HINTS[platform.id];
     const parseId = randomUUID();
     parsed.set(parseId, { ...info, platformRef: platform });
     if (parsed.size > 50) parsed.delete(parsed.keys().next().value);
     return {
       parseId, url: info.url, title: info.title, author: info.author, duration: info.duration, thumbnail: info.thumbnail,
-      platform: info.platform, platformName: info.platformName, engine: info.engine,
+      platform: info.platform, platformName: info.platformName, engine: info.engine, hint: info.hint || '',
       choices: info.choices.map(({ id, label, detail, size, best, audio, images }) => ({ id, label, detail, size, best: !!best, audio: !!audio, images: !!images })),
     };
-  });
+  }
 
   handle('download', async (parseId, choiceId) => {
     const info = parsed.get(parseId);
@@ -225,8 +241,24 @@ function registerIpc() {
     const exe = await tools.ensureYtdlp().catch(() => '');
     return { ytdlp: exe ? await tools.version(exe) : '未安装', ffmpeg: existsSync(tools.ffmpeg()), runtime: tools.jsRuntime().arg.split(':')[0] };
   });
-  handle('engine:update', async () => ytdlp.selfUpdate());
+  handle('engine:update', async () => engineUpdate.run({ isBusy, manual: true }));
+  handle('engine:status', async () => engineUpdate.status());
+  handle('update:check', async () => appUpdate.check());
+  handle('update:install', async () => appUpdate.install((p) => send('update:progress', p)));
   handle('open:external', async (url) => { if (/^https:\/\//.test(url)) await shell.openExternal(url); });
+}
+
+const send = (channel, payload) => { if (main && !main.isDestroyed()) main.webContents.send(channel, payload); };
+let parsing = 0;
+const isBusy = () => parsing > 0 || [...tasks.values()].some((t) => t.status === 'running' && t.engine === 'ytdlp');
+
+// Startup maintenance: refresh the engine silently, then look for a new app version.
+async function startupUpdates() {
+  engineUpdate.onStatus((s) => send('engine:status', s));
+  await engineUpdate.run({ isBusy });
+  if (!getSettings().autoCheckUpdate) return;
+  const update = await appUpdate.check().catch(() => null);
+  if (update) send('update:available', update);
 }
 
 // A normal browser window on the shared site session: what the user signs in to here is
@@ -278,6 +310,7 @@ app.whenReady().then(async () => {
   await loadSettings();
   await loadTasks();
   registerIpc();
+  await engineUpdate.applyStaged();
   createMain();
-  tools.ensureYtdlp().catch(() => {});
+  main.webContents.once('did-finish-load', () => setTimeout(() => startupUpdates().catch(() => {}), 4000));
 });

@@ -1,4 +1,5 @@
 // Shared helpers for the native extractors.
+const { resolutionLabel } = require('../quality.cjs');
 
 // Depth-first search for the first object that satisfies test(), guarding against cycles.
 function findDeep(root, test, limit = 200000) {
@@ -30,7 +31,11 @@ const byQuality = (a, b) => (b.height * b.width) - (a.height * a.width) || (b.bi
 
 // Build user-facing choices from a list of { urls, width, height, bitrate, size, h265, av1, label? } variants.
 function videoChoices(variants, headers, { extraFirst = [] } = {}) {
-  const valid = variants.filter((v) => v.urls && v.urls.length).sort(byQuality);
+  // A URL listed twice keeps the entry with real dimensions (the bitrate list), not the guessed one.
+  const seenUrl = new Set();
+  const valid = variants.filter((v) => v.urls && v.urls.length).sort((a, b) => (b.trusted ? 1 : 0) - (a.trusted ? 1 : 0))
+    .filter((v) => { const k = v.urls[0].split('?')[0]; if (seenUrl.has(k)) return false; seenUrl.add(k); return true; })
+    .sort(byQuality);
   const choices = [...extraFirst];
   const seen = new Set(choices.map((c) => c.key));
   for (const v of valid) {
@@ -40,7 +45,7 @@ function videoChoices(variants, headers, { extraFirst = [] } = {}) {
     seen.add(key);
     choices.push({
       id: 'v' + choices.length, key, height: short,
-      label: (choices.length === 0 ? '原画 · ' : '') + (short ? `${short}p` : '默认画质'),
+      label: (choices.length === 0 ? '原画 · ' : '') + (resolutionLabel(v.width, v.height) || '默认画质'),
       detail: [codecLabel(v), v.bitrate ? `${Math.round(v.bitrate / 1000)} kbps` : '', v.note].filter(Boolean).join(' · '),
       size: v.size || 0, best: choices.length === 0,
       streams: [{ kind: 'av', urls: v.urls, ext: 'mp4' }], headers,

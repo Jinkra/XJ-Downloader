@@ -10,9 +10,10 @@ const ICON = {
   retry: '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5"/></svg>',
   trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
 };
-// Monogram badges (letters, not the platforms' logos).
-const MARK = { douyin: '抖', kuaishou: '快', xiaohongshu: '红', bilibili: 'B', youtube: 'Y', x: 'X', tiktok: 'T', other: '·' };
-const mark = (id) => `<i class="mark m-${esc(id || 'other')}">${MARK[id] || '·'}</i>`;
+// Official platform icons (src/ui/brand/platforms); other sites get a neutral globe badge.
+const ICONS = new Set(['douyin', 'kuaishou', 'xiaohongshu', 'bilibili', 'youtube', 'x', 'tiktok']);
+const mark = (id) => (ICONS.has(id) ? `<img class="mark" src="brand/platforms/${id}.png" alt="">`
+  : '<i class="mark m-other"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></i>');
 
 function size(n) {
   if (!n) return '';
@@ -48,10 +49,10 @@ document.addEventListener('click', (e) => { const t = e.target.closest('[data-go
 let platforms = [];
 let settings = {};
 api.info().then((info) => {
-  $('version').textContent = 'v' + info.version; $('aboutVer').textContent = 'v' + info.version;
+  $('version').textContent = 'v' + info.version; $('aboutVer').textContent = 'v' + info.version; $('appVer').textContent = 'v' + info.version;
   platforms = info.platforms;
   $('platforms').innerHTML = platforms.map((p) => `<li data-id="${p.id}">${mark(p.id)}<div><b>${esc(p.name)}</b><span>${esc(FEATURE[p.id] || '')}</span></div></li>`).join('')
-    + '<li class="more"><i class="mark">+</i><div><b>更多网站</b><span>微博、AcFun、Vimeo…</span></div></li>';
+    + `<li class="more">${mark('other')}<div><b>更多网站</b><span>微博、AcFun、Vimeo…</span></div></li>`;
 });
 api.getSettings().then((s) => { settings = s; renderSettings(); });
 
@@ -134,6 +135,8 @@ function renderResult(info) {
       <input type="radio" name="choice" value="${esc(c.id)}" ${i === 0 ? 'checked' : ''}>
       <b>${esc(c.label)}</b><span>${esc(c.detail || (c.audio ? '音频' : ''))}</span>${c.size ? `<em>${size(c.size)}</em>` : ''}
     </label>`).join('');
+  $('qualityHint').hidden = !info.hint;
+  $('qualityHint').querySelector('span').textContent = info.hint || '';
   $('saveHint').textContent = '保存到 ' + (settings.downloadDir || '');
   updateDownloadLabel();
   $('result').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -261,6 +264,7 @@ function renderSettings() {
   $('dirLabel').textContent = settings.downloadDir;
   $('concurrency').value = String(settings.concurrency);
   $('subfolder').checked = settings.subfolderByPlatform;
+  $('autoUpdate').checked = settings.autoCheckUpdate !== false;
   document.querySelectorAll('input[name=proxy]').forEach((r) => { r.checked = r.value === settings.proxyMode; });
   $('proxyUrl').hidden = settings.proxyMode !== 'custom';
   $('proxyUrl').value = settings.proxyUrl || '';
@@ -275,6 +279,7 @@ async function save(patch) {
 $('chooseDir').addEventListener('click', async () => { settings = await api.chooseDir(); renderSettings(); });
 $('concurrency').addEventListener('change', () => save({ concurrency: Number($('concurrency').value) }));
 $('subfolder').addEventListener('change', () => save({ subfolderByPlatform: $('subfolder').checked }));
+$('autoUpdate').addEventListener('change', () => save({ autoCheckUpdate: $('autoUpdate').checked }));
 document.querySelectorAll('input[name=proxy]').forEach((r) => r.addEventListener('change', () => save({ proxyMode: r.value })));
 $('proxyUrl').addEventListener('change', () => save({ proxyUrl: $('proxyUrl').value }));
 
@@ -299,12 +304,60 @@ $('logins').addEventListener('click', async (e) => {
 async function refreshEngine() {
   const e = await api.engineInfo();
   $('engineVer').textContent = `${e.ytdlp} · FFmpeg ${e.ffmpeg ? '已就绪' : '缺失'} · JS 运行时 ${e.runtime}`;
+  showEngineStatus(await api.engineStatus());
 }
+function showEngineStatus(st) {
+  if (st && st.message) { $('engineStatus').textContent = st.message; $('engineStatus').className = 'small ' + (st.state === 'error' ? 'bad' : 'muted'); }
+  if (st && (st.state === 'updated' || st.state === 'latest')) api.engineInfo().then((e) => { $('engineVer').textContent = `${e.ytdlp} · FFmpeg ${e.ffmpeg ? '已就绪' : '缺失'} · JS 运行时 ${e.runtime}`; });
+}
+api.onEngineStatus(showEngineStatus);
 $('updateEngine').addEventListener('click', async () => {
   const b = $('updateEngine');
-  b.disabled = true; $('engineStatus').textContent = '正在从 GitHub 检查更新…';
-  try { $('engineStatus').textContent = await api.updateEngine(); refreshEngine(); }
-  catch (error) { $('engineStatus').textContent = clean(error.message); }
+  b.disabled = true;
+  try { showEngineStatus(await api.updateEngine()); } catch (error) { $('engineStatus').textContent = clean(error.message); }
+  b.disabled = false;
+});
+
+// ---------- app update (the user decides) ----------
+let pendingUpdate = null;
+function showUpdate(u) {
+  pendingUpdate = u;
+  $('updTitle').textContent = `发现新版本 v${u.version}`;
+  $('updMeta').textContent = `当前 v${u.current}${u.size ? ' · 安装包 ' + size(u.size) : ''}${u.installable ? '' : ' · 将打开发布页手动下载'}`;
+  $('updNotes').textContent = u.notes || '';
+  $('updProgress').hidden = true;
+  $('updGo').disabled = $('updLater').disabled = false;
+  $('updGo').textContent = u.installable ? '下载并安装' : '前往下载';
+  $('updateMask').hidden = false;
+  $('appUpdateStatus').textContent = `发现新版本 v${u.version}`;
+}
+api.onUpdate(showUpdate);
+$('updLater').addEventListener('click', () => { $('updateMask').hidden = true; });
+$('updGo').addEventListener('click', async () => {
+  const running = [...tasks.values()].some(ACTIVE);
+  if (running && !confirm('还有任务正在下载，安装更新会中断它们。继续吗？')) return;
+  $('updGo').disabled = $('updLater').disabled = true;
+  $('updProgress').hidden = false; $('updText').textContent = '正在准备…'; $('updBar').style.width = '3%';
+  try { await api.installUpdate(); }
+  catch (error) { $('updText').textContent = clean(error.message); $('updGo').disabled = $('updLater').disabled = false; }
+});
+api.onUpdateProgress((p) => {
+  const pct = p.total ? Math.min(100, (p.received / p.total) * 100) : 0;
+  $('updBar').style.width = Math.max(3, pct) + '%';
+  $('updText').textContent = {
+    probe: '正在对各线路测速…',
+    switch: `线路不稳定，切换到 ${p.line}…`,
+    download: `通过 ${p.line} 下载 ${pct.toFixed(0)}% · ${size(p.speed)}/s`,
+    install: '下载完成并通过校验，即将关闭并安装更新…',
+  }[p.stage] || '';
+});
+$('checkApp').addEventListener('click', async () => {
+  const b = $('checkApp');
+  b.disabled = true; $('appUpdateStatus').textContent = '正在通过多条线路检查更新…';
+  try {
+    const u = await api.checkUpdate();
+    if (u) showUpdate(u); else $('appUpdateStatus').textContent = '已是最新版本';
+  } catch (error) { $('appUpdateStatus').textContent = clean(error.message); }
   b.disabled = false;
 });
 

@@ -1,0 +1,79 @@
+name: Windows 安装版发布
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 版本标签（如 v1.0.0）
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    concurrency:
+      group: windows-release-${{ inputs.tag || github.ref_name }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - name: 校验版本
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          if ($env:RELEASE_TAG -ne "v$version") { throw '版本标签与 package.json 不一致。' }
+      - name: 获取 FFmpeg（BtbN 构建，校验 SHA-256）
+        shell: pwsh
+        run: |
+          $base = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest'
+          $zip = 'ffmpeg-master-latest-win64-gpl.zip'
+          Invoke-WebRequest "$base/$zip" -OutFile $zip
+          Invoke-WebRequest "$base/checksums.sha256" -OutFile checksums.sha256
+          $expected = (Select-String -Path checksums.sha256 -Pattern ([regex]::Escape($zip))).Line.Split(' ')[0]
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $expected.ToLower()) { throw 'FFmpeg 校验失败。' }
+          Expand-Archive $zip -DestinationPath ffmpeg
+          $exe = Get-ChildItem ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          "XJ_FFMPEG=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: 构建 Windows 安装包
+        shell: pwsh
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run dist
+      - name: 生成发布备注
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = gh api --method POST "repos/$env:GITHUB_REPOSITORY/releases/generate-notes" -f "tag_name=$env:RELEASE_TAG" --jq .body
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $notes | Set-Content -LiteralPath 'release/release-notes.md' -Encoding utf8
+      - name: 签名更新清单
+        shell: pwsh
+        env:
+          XJ_UPDATE_SIGNING_KEY: ${{ secrets.XJ_UPDATE_SIGNING_KEY }}
+        run: node scripts/sign-release.cjs 'release/release-notes.md'
+      - name: 发布到 GitHub Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = node -p "require('./package.json').version"
+          $exe = Join-Path 'release' "XJ-Downloader-Setup-$version-x64.exe"
+          gh release create $env:RELEASE_TAG $exe "$exe.sha256" 'release/xj-downloader-update.json' --verify-tag --title "小金下载器 $version" --notes-file 'release/release-notes.md'
