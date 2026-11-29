@@ -14,6 +14,8 @@ module.exports = async function shot(win, dir, quit) {
     await save('1-home');
     const link = process.env.XJ_SHOT_URL || 'https://www.bilibili.com/video/BV1uF7BzUE9j';
     await js(`document.getElementById('url').value = ${JSON.stringify(link)}; document.getElementById('url').dispatchEvent(new Event('input')); document.getElementById('parseForm').requestSubmit();`);
+    await wait(700);
+    await save('1b-parsing');
     for (let i = 0; i < 60 && await js(`document.getElementById('result').hidden && !document.getElementById('parseStatus').classList.contains('error')`); i++) await wait(1000);
     log('status', await js(`document.getElementById('parseStatus').textContent`));
     await save('2-parsed');
@@ -21,13 +23,15 @@ module.exports = async function shot(win, dir, quit) {
     for (let i = 0; i < 120; i++) {
       await wait(1000);
       const state = await js(`(document.querySelector('.task')?.className || '') + ' | ' + (document.querySelector('.task .state')?.textContent || '')`);
-      if (i === 3) await save('3-downloading');
+      if (i === 4) await save('3-downloading');
       if (/ (done|error|canceled) /.test(state + ' ')) { log('task', state); break; }
     }
     await save('4-finished');
-    await js(`document.getElementById('openSettings').click()`);
-    await wait(1200);
-    await save('5-settings');
+    for (const view of ['tasks', 'accounts', 'settings']) {
+      await js(`document.querySelector('.nav-item[data-view=${view}]').click()`);
+      await wait(1200);
+      await save('5-' + view);
+    }
   } catch (error) { log('error', error.message); }
   quit();
 };

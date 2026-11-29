@@ -8,98 +8,156 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header class="titlebar">
-  <div class="brand"><img src="brand/logo.png" alt=""><strong>小金下载器</strong><span id="version" class="chip mono">v</span></div>
-  <div class="title-actions">
-    <button id="openFolder" class="ghost" type="button" title="打开下载文件夹"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span>下载文件夹</span></button>
-    <button id="openSettings" class="ghost" type="button" title="设置"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg><span>设置</span></button>
-  </div>
-</header>
-
-<main class="page">
-  <section class="hero">
-    <h1>粘贴链接，下载原画视频</h1>
-    <p class="sub">支持分享口令和网页链接，自动选择平台提供的最高画质，音视频无损合并。</p>
-    <form id="parseForm" class="parse" novalidate>
-      <label class="url-field">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
-        <input id="url" type="text" placeholder="粘贴视频链接或分享文字，例如 https://v.douyin.com/xxxx/" autocomplete="off" spellcheck="false" aria-label="视频链接">
-        <button id="paste" type="button" class="paste">粘贴</button>
-      </label>
-      <button id="parseBtn" type="submit" class="primary"><span>解析</span></button>
-    </form>
-    <ul class="platforms" id="platforms" aria-label="支持的平台"></ul>
-    <p id="parseStatus" class="status" role="status" aria-live="polite"></p>
-  </section>
-
-  <section id="result" class="card result" hidden>
-    <div class="thumb"><img id="rThumb" alt="" referrerpolicy="no-referrer"><span id="rDuration" class="duration mono"></span></div>
-    <div class="result-body">
-      <div class="result-head">
-        <span id="rPlatform" class="badge"></span>
-        <h2 id="rTitle"></h2>
-        <p id="rAuthor" class="muted"></p>
-      </div>
-      <div id="choices" class="choices" role="radiogroup" aria-label="选择画质"></div>
-      <div class="result-actions">
-        <button id="downloadBtn" class="primary" type="button"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>下载</span></button>
-        <span id="saveHint" class="muted small"></span>
-      </div>
+<div class="app">
+  <!-- ---------- sidebar ---------- -->
+  <aside class="side">
+    <div class="side-brand">
+      <img src="brand/logo.png" alt="">
+      <div><strong>小金下载器</strong><span id="version" class="mono">v</span></div>
     </div>
-  </section>
+    <nav class="nav" aria-label="主导航">
+      <button class="nav-item active" data-view="home" type="button">
+        <svg viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg><span>解析下载</span>
+      </button>
+      <button class="nav-item" data-view="tasks" type="button">
+        <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>下载任务</span><b id="navBadge" class="nav-badge" hidden></b>
+      </button>
+      <button class="nav-item" data-view="accounts" type="button">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>账号登录</span>
+      </button>
+      <button class="nav-item" data-view="settings" type="button">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg><span>设置</span>
+      </button>
+    </nav>
 
-  <section class="card downloads">
-    <div class="section-head">
-      <h3>下载列表 <span id="taskCount" class="count"></span></h3>
-      <button id="clearDone" class="link" type="button">清除已完成</button>
-    </div>
-    <ul id="taskList" class="tasks"></ul>
-    <div id="emptyTasks" class="empty">
-      <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
-      <p>还没有下载任务。解析一个链接试试吧。</p>
-    </div>
-  </section>
-  <footer class="foot">© 2026 Jinkra . All Rights Reserved. · 仅供下载你有权保存的内容，请尊重作者版权。</footer>
-</main>
-
-<div id="drawerMask" class="mask" hidden></div>
-<aside id="drawer" class="drawer" aria-label="设置" hidden>
-  <div class="drawer-head"><h2>设置</h2><button id="closeSettings" class="icon" type="button" aria-label="关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
-  <div class="drawer-body">
-    <section class="group">
-      <h4>下载</h4>
-      <div class="row"><div><b>保存位置</b><span id="dirLabel" class="muted small path"></span></div><button id="chooseDir" class="secondary" type="button">更改</button></div>
-      <div class="row"><div><b>同时下载</b><span class="muted small">同时进行的任务数</span></div>
-        <select id="concurrency"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></div>
-      <label class="row toggle"><div><b>按平台分文件夹</b><span class="muted small">例如 下载目录\抖音\…</span></div><input id="subfolder" type="checkbox"><i></i></label>
+    <!-- 小金 status: idle / busy -->
+    <section id="buddy" class="buddy idle" aria-live="polite">
+      <div class="buddy-bubble"><b id="buddyTitle">小金待命中</b><span id="buddyText">把链接丢给我就行～</span>
+        <div class="buddy-bar"><i id="buddyBar"></i></div></div>
+      <img class="buddy-idle" src="brand/xj-idle.png" alt="">
+      <img class="buddy-busy" src="brand/xj-busy.png" alt="">
     </section>
-    <section class="group">
-      <h4>网络代理 <span class="muted small">YouTube / X / TikTok 需要</span></h4>
-      <div class="segmented" role="radiogroup">
-        <label><input type="radio" name="proxy" value="system"><span>跟随系统</span></label>
-        <label><input type="radio" name="proxy" value="none"><span>直连</span></label>
-        <label><input type="radio" name="proxy" value="custom"><span>自定义</span></label>
+    <button id="openFolder" class="side-folder" type="button"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span>打开下载文件夹</span></button>
+  </aside>
+
+  <!-- ---------- main ---------- -->
+  <main class="main">
+    <div class="dragbar"></div>
+
+    <!-- home -->
+    <section class="view" data-view="home">
+      <div class="banner">
+        <div class="banner-sky" aria-hidden="true"><i class="cloud c1"></i><i class="cloud c2"></i><i class="cloud c3"></i></div>
+        <div class="banner-copy">
+          <span class="eyebrow"><i></i>全网视频 · 原画下载</span>
+          <h1>把链接交给小金<br>原画带回家</h1>
+          <p class="sub">粘贴分享口令或网页链接，自动挑选平台提供的最高画质，音视频无损合并。</p>
+          <form id="parseForm" class="parse" novalidate>
+            <label class="url-field">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+              <input id="url" type="text" placeholder="粘贴视频链接或分享文字" autocomplete="off" spellcheck="false" aria-label="视频链接">
+              <button id="paste" type="button" class="paste">粘贴</button>
+            </label>
+            <button id="parseBtn" type="submit" class="primary"><span>解析</span></button>
+          </form>
+          <ul class="platforms" id="platforms" aria-label="支持的平台"></ul>
+        </div>
+        <img class="banner-mascot" src="brand/xj-banner.png" alt="">
       </div>
-      <input id="proxyUrl" class="text" type="text" placeholder="http://127.0.0.1:7890" spellcheck="false" hidden>
-      <p id="proxyStatus" class="muted small"></p>
+
+      <p id="parseStatus" class="status" role="status" aria-live="polite"></p>
+
+      <div id="parsing" class="card parsing" hidden>
+        <img src="brand/xj-busy.png" alt="">
+        <div><b>小金正在解析…</b><span id="parsingText">国内平台需要打开页面读取数据，通常 3~15 秒</span></div>
+        <div class="dots"><i></i><i></i><i></i></div>
+      </div>
+
+      <section id="result" class="card result" hidden>
+        <div class="thumb"><img id="rThumb" alt="" referrerpolicy="no-referrer"><span id="rDuration" class="duration mono"></span><span id="rPlatform" class="pbadge"></span></div>
+        <div class="result-body">
+          <div class="result-head">
+            <h2 id="rTitle"></h2>
+            <p id="rAuthor" class="muted"></p>
+          </div>
+          <div id="choices" class="choices" role="radiogroup" aria-label="选择画质"></div>
+          <div class="result-actions">
+            <button id="downloadBtn" class="primary" type="button"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>下载</span></button>
+            <span id="saveHint" class="muted small"></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card recent">
+        <div class="section-head"><h3>最近下载</h3><button class="link" data-go="tasks" type="button">查看全部 →</button></div>
+        <ul id="recentList" class="tasks"></ul>
+        <div class="empty slim"><img src="brand/xj-idle.png" alt=""><p>还没有下载记录。<br><span class="muted">解析一个链接试试吧！</span></p></div>
+      </section>
     </section>
-    <section class="group">
-      <h4>账号登录 <span class="muted small">登录后可下载更高画质和受限视频</span></h4>
+
+    <!-- tasks -->
+    <section class="view" data-view="tasks" hidden>
+      <header class="page-head">
+        <div><h2>下载任务</h2><p id="taskCount" class="muted"></p></div>
+        <div class="page-actions">
+          <div class="segmented" id="taskFilter" role="radiogroup" aria-label="筛选">
+            <label><input type="radio" name="tf" value="all" checked><span>全部</span></label>
+            <label><input type="radio" name="tf" value="active"><span>进行中</span></label>
+            <label><input type="radio" name="tf" value="done"><span>已完成</span></label>
+            <label><input type="radio" name="tf" value="error"><span>失败</span></label>
+          </div>
+          <button id="clearDone" class="secondary" type="button">清除已完成</button>
+        </div>
+      </header>
+      <section class="card">
+        <ul id="taskList" class="tasks"></ul>
+        <div class="empty"><img src="brand/xj-idle.png" alt=""><p>这里空空的～<br><span class="muted">回到「解析下载」粘贴一个链接吧。</span></p></div>
+      </section>
+    </section>
+
+    <!-- accounts -->
+    <section class="view" data-view="accounts" hidden>
+      <header class="page-head"><div><h2>账号登录</h2><p class="muted">登录后可下载更高画质和受限视频。登录在内置浏览器中完成，信息只保存在本机。</p></div></header>
       <ul id="logins" class="logins"></ul>
-      <p class="muted small">登录在软件内置浏览器中完成，登录信息只保存在本机。B 站登录后可下载 1080P 及以上（4K/HDR 需大会员）。</p>
+      <p class="note">B 站登录后可下载 1080P 高码率及以上（4K / HDR 需大会员）；小红书网页版需要登录才能查看笔记；YouTube 偶尔会要求登录确认不是机器人。</p>
     </section>
-    <section class="group">
-      <h4>解析引擎</h4>
-      <div class="row"><div><b>yt-dlp</b><span id="engineVer" class="muted small mono">检测中…</span></div><button id="updateEngine" class="secondary" type="button">检查更新</button></div>
-      <p id="engineStatus" class="muted small"></p>
+
+    <!-- settings -->
+    <section class="view" data-view="settings" hidden>
+      <header class="page-head"><div><h2>设置</h2><p class="muted">修改会立即生效。</p></div></header>
+      <div class="settings-grid">
+        <section class="card group">
+          <h4>下载</h4>
+          <div class="row"><div><b>保存位置</b><span id="dirLabel" class="muted small path"></span></div><button id="chooseDir" class="secondary" type="button">更改</button></div>
+          <div class="row"><div><b>同时下载</b><span class="muted small">同时进行的任务数</span></div>
+            <select id="concurrency"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></div>
+          <label class="row toggle"><div><b>按平台分文件夹</b><span class="muted small">例如 下载目录\抖音\…</span></div><input id="subfolder" type="checkbox"><i></i></label>
+        </section>
+        <section class="card group">
+          <h4>网络代理 <span class="muted small">YouTube / X / TikTok 需要</span></h4>
+          <div class="segmented wide" role="radiogroup">
+            <label><input type="radio" name="proxy" value="system"><span>跟随系统</span></label>
+            <label><input type="radio" name="proxy" value="none"><span>直连</span></label>
+            <label><input type="radio" name="proxy" value="custom"><span>自定义</span></label>
+          </div>
+          <input id="proxyUrl" class="text" type="text" placeholder="http://127.0.0.1:7890" spellcheck="false" hidden>
+          <p id="proxyStatus" class="muted small"></p>
+        </section>
+        <section class="card group">
+          <h4>解析引擎</h4>
+          <div class="row"><div><b>yt-dlp</b><span id="engineVer" class="muted small mono">检测中…</span></div><button id="updateEngine" class="secondary" type="button">检查更新</button></div>
+          <p id="engineStatus" class="muted small"></p>
+        </section>
+        <section class="card group about">
+          <h4>关于</h4>
+          <p class="small">小金下载器 <span id="aboutVer" class="mono"></span> · 微信公众号「都拓文化」</p>
+          <img src="brand/wechat-promotion.png" alt="都拓文化微信公众号">
+          <p class="muted small">解析引擎基于开源项目 yt-dlp（Unlicense）与 FFmpeg。仅供下载你有权保存的内容，请尊重作者版权。</p>
+        </section>
+      </div>
     </section>
-    <section class="group about">
-      <h4>关于</h4>
-      <p class="small">小金下载器 <span id="aboutVer" class="mono"></span> · 微信公众号「都拓文化」</p>
-      <p class="muted small">解析引擎基于开源项目 yt-dlp（Unlicense）与 FFmpeg（LGPL/GPL）。抖音、快手、小红书由内置浏览器读取页面数据解析。</p>
-    </section>
-  </div>
-</aside>
+  </main>
+</div>
 <div id="toast" class="toast" role="alert" hidden></div>
 <script src="app.js"></script>
 </body>

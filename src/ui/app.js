@@ -10,6 +10,9 @@ const ICON = {
   retry: '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5"/></svg>',
   trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
 };
+// Monogram badges (letters, not the platforms' logos).
+const MARK = { douyin: '抖', kuaishou: '快', xiaohongshu: '红', bilibili: 'B', youtube: 'Y', x: 'X', tiktok: 'T', other: '·' };
+const mark = (id) => `<i class="mark m-${esc(id || 'other')}">${MARK[id] || '·'}</i>`;
 
 function size(n) {
   if (!n) return '';
@@ -29,13 +32,25 @@ function toast(text) {
 }
 function status(text, kind = '') { $('parseStatus').textContent = text; $('parseStatus').className = 'status ' + kind; }
 
+// ---------- navigation ----------
+function go(view) {
+  document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+  document.querySelectorAll('.view').forEach((v) => { v.hidden = v.dataset.view !== view; });
+  document.querySelector('.main').scrollTop = 0;
+  if (view === 'accounts') refreshLogins();
+  if (view === 'settings') refreshEngine();
+  if (view === 'home') $('url').focus();
+}
+document.querySelectorAll('.nav-item').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
+document.addEventListener('click', (e) => { const t = e.target.closest('[data-go]'); if (t) go(t.dataset.go); });
+
 // ---------- boot ----------
 let platforms = [];
 let settings = {};
 api.info().then((info) => {
   $('version').textContent = 'v' + info.version; $('aboutVer').textContent = 'v' + info.version;
   platforms = info.platforms;
-  $('platforms').innerHTML = platforms.map((p) => `<li data-id="${p.id}">${esc(p.name)}</li>`).join('') + '<li>更多网站…</li>';
+  $('platforms').innerHTML = platforms.map((p) => `<li data-id="${p.id}">${mark(p.id)}${esc(p.name)}</li>`).join('') + '<li class="more">更多网站…</li>';
 });
 api.getSettings().then((s) => { settings = s; renderSettings(); });
 
@@ -53,21 +68,23 @@ $('paste').addEventListener('click', async () => {
 });
 
 let current = null;
-api.onChallenge((message) => status(message.replace(/请在此窗口/, '请在弹出的窗口中'), ''));
+api.onChallenge((message) => { $('parsingText').textContent = message.replace(/请在此窗口/, '请在弹出的窗口中'); });
 $('parseForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const text = $('url').value.trim();
   if (!text) { status('请先粘贴视频链接。', 'error'); $('url').focus(); return; }
   const btn = $('parseBtn');
   btn.disabled = true; btn.classList.add('busy'); btn.querySelector('span').textContent = '解析中';
-  status('正在解析，国内平台需要打开页面读取数据，通常需要 3~15 秒…');
+  status('');
+  $('parsingText').textContent = '国内平台需要打开页面读取数据，通常 3~15 秒';
+  $('parsing').hidden = false; $('result').hidden = true;
   try {
     current = await api.parse(text);
     renderResult(current);
-    status('');
   } catch (error) {
     status(clean(error.message), 'error');
   } finally {
+    $('parsing').hidden = true;
     btn.disabled = false; btn.classList.remove('busy'); btn.querySelector('span').textContent = '解析';
   }
 });
@@ -77,9 +94,9 @@ function renderResult(info) {
   const img = $('rThumb');
   img.hidden = !info.thumbnail;
   img.onerror = () => { img.hidden = true; };
-  if (info.thumbnail) img.src = info.thumbnail;
+  if (info.thumbnail) img.src = info.thumbnail.replace(/^http:\/\//, 'https://');
   $('rDuration').textContent = clock(info.duration);
-  $('rPlatform').textContent = info.platformName;
+  $('rPlatform').innerHTML = mark(info.platform) + esc(info.platformName);
   $('rTitle').textContent = info.title;
   $('rTitle').title = info.title;
   $('rAuthor').textContent = info.author ? '@' + info.author : '';
@@ -103,12 +120,14 @@ $('downloadBtn').addEventListener('click', async () => {
   const choiceId = document.querySelector('input[name=choice]:checked')?.value;
   try {
     await api.download(current.parseId, choiceId);
-    toast('已加入下载列表');
+    toast('已交给小金，正在下载～');
   } catch (error) { toast(clean(error.message)); }
 });
 
 // ---------- tasks ----------
 const tasks = new Map();
+let filter = 'all';
+const ACTIVE = (t) => t.status === 'running' || t.status === 'queued';
 function phaseText(t) {
   if (t.status === 'queued') return '排队中';
   if (t.status === 'done') return '已完成';
@@ -124,40 +143,77 @@ function phaseText(t) {
 function taskHtml(t) {
   const actions = [];
   if (t.status === 'done') actions.push(['open', ICON.play, '打开'], ['reveal', ICON.folder, '在文件夹中显示']);
-  if (t.status === 'running' || t.status === 'queued') actions.push(['cancel', ICON.stop, '取消']);
+  if (ACTIVE(t)) actions.push(['cancel', ICON.stop, '取消']);
   if (t.status === 'error' || t.status === 'canceled') actions.push(['retry', ICON.retry, '重试']);
   if (t.status !== 'running') actions.push(['remove', ICON.trash, '删除记录（不删除文件）']);
   const indeterminate = t.status === 'running' && (!t.total || t.phase === 'merging' || t.phase === 'preparing');
   const pct = t.total ? Math.min(100, (t.downloaded / t.total) * 100) : 0;
-  return `<span class="tthumb">${t.thumbnail ? `<img src="${esc(t.thumbnail.replace(/^http:\/\//, 'https://'))}" alt="" referrerpolicy="no-referrer">` : ''}</span>
+  const thumb = t.thumbnail ? `<img src="${esc(t.thumbnail.replace(/^http:\/\//, 'https://'))}" alt="" referrerpolicy="no-referrer">` : '';
+  return `<span class="tthumb">${thumb}${mark(t.platform)}</span>
     <div class="tmain"><div class="ttitle" title="${esc(t.title)}">${esc(t.title)}</div>
       <div class="tmeta"><span>${esc(t.platformName)}</span><span>${esc(t.label)}</span><span class="state">${esc(phaseText(t))}</span></div>
       <div class="bar${indeterminate ? ' indeterminate' : ''}"><i style="width:${indeterminate ? '' : pct + '%'}"></i></div></div>
     <div class="tactions">${actions.map(([a, svg, title]) => `<button class="icon${a === 'remove' || a === 'cancel' ? ' danger' : ''}" data-act="${a}" title="${title}" aria-label="${title}">${svg}</button>`).join('')}</div>`;
 }
-function upsert(t) {
-  tasks.set(t.taskId, t);
-  let li = document.querySelector(`.task[data-id="${t.taskId}"]`);
-  if (!li) { li = document.createElement('li'); li.dataset.id = t.taskId; $('taskList').prepend(li); }
+// Update one row in place so thumbnails do not flicker while progress ticks.
+function paint(li, t) {
   li.className = 'task ' + t.status;
-  // Only rebuild what changed so thumbnails do not flicker while progress updates.
   const bar = li.querySelector('.bar i');
   if (bar && li.dataset.status === t.status && t.status === 'running' && li.dataset.phase === t.phase) {
     li.querySelector('.state').textContent = phaseText(t);
     if (t.total) { li.querySelector('.bar').classList.remove('indeterminate'); bar.style.width = Math.min(100, (t.downloaded / t.total) * 100) + '%'; }
   } else li.innerHTML = taskHtml(t);
   li.dataset.status = t.status; li.dataset.phase = t.phase;
-  count();
 }
-function count() {
-  const list = [...tasks.values()];
-  const active = list.filter((t) => t.status === 'running' || t.status === 'queued').length;
-  $('taskCount').textContent = list.length ? (active ? `${active} 个进行中 · 共 ${list.length}` : `共 ${list.length}`) : '';
+function sync(container, list) {
+  const existing = new Map([...container.children].map((li) => [li.dataset.id, li]));
+  list.forEach((t, i) => {
+    let li = existing.get(t.taskId);
+    if (!li) { li = document.createElement('li'); li.dataset.id = t.taskId; }
+    existing.delete(t.taskId);
+    paint(li, t);
+    if (container.children[i] !== li) container.insertBefore(li, container.children[i] || null);
+  });
+  existing.forEach((li) => li.remove());
 }
-api.tasks().then((list) => list.sort((a, b) => a.createdAt - b.createdAt).forEach(upsert));
-api.onTask(upsert);
-$('taskList').addEventListener('click', async (e) => {
-  const btn = e.target.closest('button[data-act]');
+const MATCH = { all: () => true, active: ACTIVE, done: (t) => t.status === 'done', error: (t) => t.status === 'error' || t.status === 'canceled' };
+let frame = 0;
+function render() {
+  if (frame) return;
+  frame = requestAnimationFrame(() => {
+    frame = 0;
+    const list = [...tasks.values()].sort((a, b) => b.createdAt - a.createdAt);
+    sync($('recentList'), list.slice(0, 4));
+    sync($('taskList'), list.filter(MATCH[filter]));
+    const active = list.filter(ACTIVE);
+    $('taskCount').textContent = list.length ? `共 ${list.length} 个任务${active.length ? `，${active.length} 个进行中` : ''}` : '还没有任务';
+    $('navBadge').hidden = !active.length; $('navBadge').textContent = active.length;
+    buddy(active);
+  });
+}
+// 小金 in the sidebar shows what is going on.
+function buddy(active) {
+  const running = active.filter((t) => t.status === 'running');
+  $('buddy').className = 'buddy ' + (running.length ? 'busy' : 'idle');
+  if (!running.length) {
+    const doneCount = [...tasks.values()].filter((t) => t.status === 'done').length;
+    $('buddyTitle').textContent = active.length ? '小金排队中' : '小金待命中';
+    $('buddyText').textContent = active.length ? `${active.length} 个任务等待开始` : doneCount ? `已帮你带回 ${doneCount} 个视频` : '把链接丢给我就行～';
+    return;
+  }
+  const speed = running.reduce((s, t) => s + (t.speed || 0), 0);
+  const done = running.reduce((s, t) => s + (t.downloaded || 0), 0);
+  const total = running.reduce((s, t) => s + (t.total || 0), 0);
+  $('buddyTitle').textContent = running.every((t) => t.phase === 'merging') ? '小金在合并音视频' : '小金正在搬运！';
+  $('buddyText').textContent = `${active.length} 个任务${speed ? ' · ' + size(speed) + '/s' : ''}`;
+  $('buddyBar').style.width = total ? Math.min(100, (done / total) * 100) + '%' : '15%';
+}
+api.tasks().then((list) => { list.forEach((t) => tasks.set(t.taskId, t)); render(); });
+api.onTask((t) => { tasks.set(t.taskId, t); render(); });
+document.querySelectorAll('input[name=tf]').forEach((r) => r.addEventListener('change', () => { filter = r.value; render(); }));
+
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.task button[data-act]');
   if (!btn) return;
   const id = btn.closest('.task').dataset.id;
   const t = tasks.get(id);
@@ -166,13 +222,13 @@ $('taskList').addEventListener('click', async (e) => {
     if (btn.dataset.act === 'reveal') await api.reveal(t.file);
     if (btn.dataset.act === 'cancel') await api.cancel(id);
     if (btn.dataset.act === 'retry') await api.retry(id);
-    if (btn.dataset.act === 'remove') { await api.remove(id); tasks.delete(id); btn.closest('.task').remove(); count(); }
+    if (btn.dataset.act === 'remove') { await api.remove(id); tasks.delete(id); render(); }
   } catch (error) { toast(clean(error.message)); }
 });
 $('clearDone').addEventListener('click', async () => {
   await api.clearFinished();
-  for (const [id, t] of tasks) if (['done', 'error', 'canceled'].includes(t.status)) { tasks.delete(id); document.querySelector(`.task[data-id="${id}"]`)?.remove(); }
-  count();
+  for (const [id, t] of tasks) if (!ACTIVE(t)) tasks.delete(id);
+  render();
 });
 $('openFolder').addEventListener('click', () => api.reveal(''));
 
@@ -190,24 +246,19 @@ function renderSettings() {
 async function save(patch) {
   try { settings = await api.setSettings(patch); renderSettings(); } catch (error) { toast(clean(error.message)); renderSettings(); }
 }
-function openDrawer() { $('drawer').hidden = false; $('drawerMask').hidden = false; refreshLogins(); refreshEngine(); }
-function closeDrawer() { $('drawer').hidden = true; $('drawerMask').hidden = true; }
-$('openSettings').addEventListener('click', openDrawer);
-$('closeSettings').addEventListener('click', closeDrawer);
-$('drawerMask').addEventListener('click', closeDrawer);
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('drawer').hidden) closeDrawer(); });
 $('chooseDir').addEventListener('click', async () => { settings = await api.chooseDir(); renderSettings(); });
 $('concurrency').addEventListener('change', () => save({ concurrency: Number($('concurrency').value) }));
 $('subfolder').addEventListener('change', () => save({ subfolderByPlatform: $('subfolder').checked }));
 document.querySelectorAll('input[name=proxy]').forEach((r) => r.addEventListener('change', () => save({ proxyMode: r.value })));
 $('proxyUrl').addEventListener('change', () => save({ proxyUrl: $('proxyUrl').value }));
 
+const LOGIN_HINT = { bilibili: '解锁高码率与大会员画质', youtube: '受限视频、确认非机器人', x: '敏感内容、受保护账号', tiktok: '受限视频', douyin: '减少验证弹窗', kuaishou: '减少滑块验证', xiaohongshu: '网页版需要登录才能解析' };
 async function refreshLogins() {
   const state = await api.loginStatus();
-  $('logins').innerHTML = platforms.map((p) => `<li class="${state[p.id] ? 'on' : ''}"><i class="dot"></i><b>${esc(p.name)}</b>
-    <span class="state">${state[p.id] ? '已登录' : '未登录'}</span>
-    ${state[p.id] ? `<button class="secondary" data-logout="${p.id}">退出</button>` : ''}
-    <button class="secondary" data-login="${p.id}">${state[p.id] ? '重新登录' : '登录'}</button></li>`).join('');
+  $('logins').innerHTML = platforms.map((p) => `<li class="${state[p.id] ? 'on' : ''}">${mark(p.id)}
+    <div class="who"><b>${esc(p.name)}</b><span>${state[p.id] ? '已登录' : esc(LOGIN_HINT[p.id] || '未登录')}</span></div>
+    <div class="btns">${state[p.id] ? `<button class="secondary" data-logout="${p.id}">退出</button>` : ''}
+    <button class="secondary${state[p.id] ? '' : ' solid'}" data-login="${p.id}">${state[p.id] ? '重新登录' : '登录'}</button></div></li>`).join('');
 }
 $('logins').addEventListener('click', async (e) => {
   const b = e.target.closest('button');
@@ -232,5 +283,5 @@ $('updateEngine').addEventListener('click', async () => {
 });
 
 // Broken cover images (hotlink-protected CDNs) fall back to the placeholder background.
-document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG') e.target.hidden = true; }, true);
+document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG' && e.target.closest('.thumb, .tthumb')) e.target.hidden = true; }, true);
 $('url').focus();
