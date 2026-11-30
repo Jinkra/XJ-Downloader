@@ -17,22 +17,39 @@ function safeName(text, max = 80) {
   return cut || '视频';
 }
 
+// Names handed to downloads still in progress: two parallel tasks with the same title would
+// otherwise pick the same path (the file does not exist yet) and overwrite each other.
+const reserved = new Set();
+const taken = (p) => existsSync(p) || existsSync(p + '.part') || reserved.has(p.toLowerCase());
 function uniquePath(file) {
-  if (!existsSync(file)) return file;
+  let candidate = file;
   const { dir, name, ext } = path.parse(file);
-  for (let i = 1; ; i++) {
-    const candidate = path.join(dir, `${name} (${i})${ext}`);
-    if (!existsSync(candidate)) return candidate;
-  }
+  for (let i = 1; taken(candidate); i++) candidate = path.join(dir, `${name} (${i})${ext}`);
+  reserved.add(candidate.toLowerCase());
+  return candidate;
 }
+const releasePath = (file) => { if (file) reserved.delete(String(file).toLowerCase()); };
 
-async function request(url, headers, signal, range) {
+async function request(url, headers, signal, range, credentials) {
+  // Chromium blocks (ERR_BLOCKED_BY_CLIENT) an https Referer sent to a plain-http URL: drop it there.
+  const safe = { ...headers };
+  if (/^http:/i.test(url) && /^https:/i.test(safe.Referer || '')) delete safe.Referer;
   const res = await siteSession().fetch(url, {
-    headers: { 'User-Agent': DESKTOP_UA, Accept: '*/*', ...headers, ...(range ? { Range: range } : {}) },
-    signal, redirect: 'follow', bypassCustomProtocolHandlers: true,
+    headers: { 'User-Agent': DESKTOP_UA, Accept: '*/*', ...safe, ...(range ? { Range: range } : {}) },
+    signal, credentials, redirect: 'follow', bypassCustomProtocolHandlers: true,
   });
   if (!res.ok) { res.body?.cancel?.().catch?.(() => {}); throw new Error(`HTTP ${res.status}`); }
   return res;
+}
+
+async function probeAudio(url, headers, signal, minimumBytes) {
+  const res = await request(url, headers, signal, 'bytes=0-0', 'omit');
+  try {
+    const type = res.headers.get('content-type') || '';
+    const range = res.headers.get('content-range');
+    const bytes = Number(res.status === 206 ? range?.split('/').at(-1) : res.headers.get('content-length'));
+    return /^(?:audio\/|application\/(?:octet-stream|ogg)\b)/i.test(type) && bytes >= minimumBytes;
+  } finally { await res.body?.cancel().catch(() => {}); }
 }
 
 // Downloads url into file; reports bytes through onBytes(delta, total).
@@ -154,7 +171,7 @@ async function download(task, onProgress, register) {
   const av = choice.streams.find((s) => s.kind === 'av');
   if (av) {
     const file = uniquePath(path.join(task.dir, `${base}.${av.ext || 'mp4'}`));
-    await fetchFile(av.urls, choice.headers, file, controller.signal, report('av'));
+    try { await fetchFile(av.urls, choice.headers, file, controller.signal, report('av')); } finally { releasePath(file); }
     return file;
   }
   const v = choice.streams.find((s) => s.kind === 'video');
@@ -168,7 +185,7 @@ async function download(task, onProgress, register) {
     ]);
     const file = uniquePath(path.join(task.dir, `${base}.mp4`));
     onProgress({ phase: 'merging' });
-    if (a) await mux(vTemp, aTemp, file); else await rename(vTemp, file);
+    try { if (a) await mux(vTemp, aTemp, file); else await rename(vTemp, file); } finally { releasePath(file); }
     return file;
   } finally {
     await rm(vTemp, { force: true }).catch(() => {});
@@ -176,4 +193,4 @@ async function download(task, onProgress, register) {
   }
 }
 
-module.exports = { download, safeName };
+module.exports = { download, safeName, fetchFile, probeAudio, uniquePath, releasePath };

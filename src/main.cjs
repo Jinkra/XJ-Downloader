@@ -1,12 +1,12 @@
 const { app, BrowserWindow, Menu, Tray, Notification, dialog, ipcMain, shell, clipboard } = require('electron');
-const { mkdir, readFile, rename, writeFile } = require('node:fs/promises');
+const { mkdir, mkdtemp, readFile, rename, rm, writeFile } = require('node:fs/promises');
 const { existsSync } = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 
 const { activate, activationState, loadActivation } = require('./activation.cjs');
 const { loadSettings, getSettings, saveSettings } = require('./settings.cjs');
-const { PLATFORMS, extractUrl, platformOf, loginStatus, clearLogin, SITE_PARTITION } = require('./platforms.cjs');
+const { PLATFORMS, MUSIC_PLATFORMS, extractUrl, platformOf, loginStatus, clearLogin, SITE_PARTITION } = require('./platforms.cjs');
 const ytdlp = require('./ytdlp.cjs');
 const native = require('./downloader.cjs');
 const tools = require('./tools.cjs');
@@ -14,6 +14,9 @@ const media = require('./media.cjs');
 const engineUpdate = require('./engine-update.cjs');
 const appUpdate = require('./app-update.cjs');
 const author = require('./sites/author.cjs');
+const music = require('./music.cjs');
+const musicEngine = require('./music-engine.cjs');
+const { searchVideos } = require('./video-search.cjs');
 const sites = { douyin: require('./sites/douyin.cjs'), kuaishou: require('./sites/kuaishou.cjs'), xiaohongshu: require('./sites/xiaohongshu.cjs') };
 
 const { version } = require('../package.json');
@@ -74,16 +77,18 @@ function requireActivation() {
 // ---------- tasks ----------
 const tasks = new Map();         // taskId -> task (public fields + private)
 const cancels = new Map();       // taskId -> cancel function
+const activeTasks = new Set();   // keeps retries from overlapping cleanup of a canceled attempt
 const parsed = new Map();        // parseId -> parsed info (keeps stream URLs out of the renderer's hands)
 const tasksFile = () => path.join(app.getPath('userData'), 'tasks.json');
 const publicTask = (t) => ({
   taskId: t.taskId, title: t.title, author: t.author, platform: t.platform, platformName: t.platformName, thumbnail: t.thumbnail,
   label: t.label, codec: t.choice?.codec || t.codec || '', status: t.status, phase: t.phase, downloaded: t.downloaded, total: t.total, speed: t.speed,
-  file: t.file, error: t.error, createdAt: t.createdAt, url: t.url, resumable: canResume(t),
+  file: t.file, error: t.error, createdAt: t.createdAt, url: t.url, resumable: canResume(t), engine: t.engine, album: t.song?.album || '',
 });
 // A task can be resumed/retried if we can rebuild its download source from the saved fields.
 function canResume(t) {
   if (!['error', 'canceled', 'paused'].includes(t.status)) return false;
+  if (t.engine === 'music') return Boolean(t.song);
   if (t.engine === 'ytdlp') return Boolean(t.url && (t.format || t.choice));
   return Boolean(t.url && (t.choice || t.choiceSel));
 }
@@ -93,6 +98,7 @@ const storedTask = (t) => ({
   label: t.label, codec: t.choice?.codec || t.codec || '', status: t.status, downloaded: t.downloaded, total: t.total,
   file: t.file, error: t.error, createdAt: t.createdAt, url: t.url, engine: t.engine, duration: t.duration || 0,
   format: t.engine === 'ytdlp' ? (t.format || t.choice?.format || '') : '',
+  song: t.engine === 'music' ? t.song : undefined, quality: t.quality, musicOutput: t.musicOutput,
   choiceSel: t.choice ? { height: t.choice.height || 0, codec: t.choice.codec || '', audio: !!t.choice.audio, images: !!t.choice.images } : t.choiceSel || null,
 });
 let saveTimer;
@@ -126,8 +132,7 @@ function emit(task, force) {
 
 function pump() {
   const limit = getSettings().concurrency;
-  const running = [...tasks.values()].filter((t) => t.status === 'running').length;
-  const next = [...tasks.values()].filter((t) => t.status === 'queued').slice(0, Math.max(0, limit - running));
+  const next = [...tasks.values()].filter((t) => t.status === 'queued' && !activeTasks.has(t.taskId)).slice(0, Math.max(0, limit - activeTasks.size));
   next.forEach(start);
 }
 
@@ -161,38 +166,194 @@ function matchChoice(info, task) {
 }
 
 async function start(task) {
+  activeTasks.add(task.taskId);
   task.status = 'running'; task.phase = 'preparing'; task.error = ''; task.speed = 0;
   task.downloaded = 0; task.total = task.choice?.size || task.total || 0;
   emit(task, true);
   const settings = getSettings();
-  task.dir = settings.subfolderByPlatform ? path.join(settings.downloadDir, task.platformName.replace(/\s/g, '')) : settings.downloadDir;
+  task.dir = task.engine === 'music' ? musicDir(settings)
+    : settings.subfolderByPlatform ? path.join(settings.downloadDir, task.platformName.replace(/\s/g, '')) : settings.downloadDir;
   try {
     await mkdir(task.dir, { recursive: true });
-    await resolveSource(task);
-    if (task.status === 'canceled') return;
-    const onProgress = (p) => { Object.assign(task, p); emit(task, p.phase === 'merging' || p.phase === 'transcoding'); };
+    if (task.engine !== 'music') await resolveSource(task);
+    if (task.status !== 'running') return;
+    const onProgress = (p) => {
+      if (task.status !== 'running') return;
+      const phaseChanged = task.phase !== p.phase;
+      Object.assign(task, p); emit(task, phaseChanged);
+    };
     const register = (fn) => cancels.set(task.taskId, fn);
     const extras = { cover: settings.saveCover, subtitle: settings.saveSubtitle, danmaku: settings.saveDanmaku && task.platform === 'bilibili' };
-    let file = task.engine === 'ytdlp'
+    let file = task.engine === 'music' ? await downloadMusic(task, onProgress, register)
+      : task.engine === 'ytdlp'
       ? await ytdlp.download({ url: task.url, format: task.format, dir: task.dir, platformRef: task.platformRef, extras }, onProgress, register)
       : await native.download(task, onProgress, register);
-    if (task.status === 'canceled') return;
-    file = await postProcess(task, file, settings, onProgress);
+    if (task.status !== 'running') return;
+    if (task.engine !== 'music') file = await postProcess(task, file, settings, onProgress);
+    if (task.status !== 'running') return;
     task.status = 'done'; task.phase = 'done'; task.file = file; task.speed = 0; task.error = '';
     if (task.total) task.downloaded = task.total;
     notifyDone(task);
   } catch (error) {
     // A task paused by quitting keeps its paused state so it resumes next launch.
-    if (!['canceled', 'paused'].includes(task.status)) { task.status = 'error'; task.phase = 'error'; task.error = String(error.message || error).slice(0, 500); }
+    if (task.status === 'running') { task.status = 'error'; task.phase = 'error'; task.error = String(error.message || error).slice(0, 500); }
   } finally {
     cancels.delete(task.taskId);
+    activeTasks.delete(task.taskId);
     emit(task, true); persist(); pump();
   }
 }
 
+// ---------- music ----------
+const musicDir = (settings) => settings.musicDir || path.join(settings.downloadDir, '音乐');
+const MUSIC_REFERER = { netease: 'https://music.163.com/', qq: 'https://y.qq.com/', kugou: 'https://www.kugou.com/', kuwo: 'https://www.kuwo.cn/', migu: 'https://music.migu.cn/' };
+const songs = new Map(); // "platform:id" -> song from a search / link, for the download call
+const freeSources = new Map();
+const songKey = (s) => `${s.platform}:${s.id}`;
+function rememberSongs(items) {
+  const valid = items.filter((s) => s.id && s.title);
+  for (const s of valid) songs.set(songKey(s), s);
+  while (songs.size > 3000) songs.delete(songs.keys().next().value);
+  return valid.map(({ platform, id, title, artist, album, duration, cover, link, free, unavailable }) => ({
+    platform, id, title, artist, album, duration, cover, link, free, unavailable,
+    key: `${platform}:${id}`, platformName: music.PROVIDERS[platform]?.name || platform,
+  }));
+}
+
+async function findDownloadableFreeSource(song) {
+  const signal = AbortSignal.timeout(15000);
+  const tried = new Set();
+  const probe = async (candidates) => {
+    for (const candidate of candidates) {
+      if (signal.aborted || tried.size >= 4) break;
+      const key = songKey(candidate);
+      if (tried.has(key)) continue;
+      tried.add(key);
+      try {
+        const source = await musicEngine.resolve(candidate, 'standard', signal, { anonymous: true });
+        const headers = { Referer: MUSIC_REFERER[candidate.platform], ...source.headers };
+        // Reject short previews before showing the badge. The download also checks the final audio duration.
+        if (await native.probeAudio(source.url, headers, signal, candidate.duration * 10000)) return candidate;
+      } catch {}
+    }
+    return null;
+  };
+  const cached = [...songs.values()].filter((candidate) => music.isFreeAlternative(song, candidate));
+  const source = await probe(cached);
+  if (source || signal.aborted || tried.size >= 4) return source;
+  return probe(await music.findAlternatives(song, { exact: true }));
+}
+// Stage the original bytes and only publish the selected output after conversion succeeds.
+async function downloadMusic(task, onProgress, register) {
+  const settings = getSettings();
+  const song = task.song;
+  const controller = new AbortController();
+  register(() => controller.abort());
+  const { signal } = controller;
+  const format = task.musicOutput === 'mp3' ? 'mp3' : 'wav';
+  const quality = task.quality || settings.musicQuality;
+  task.codec = format.toUpperCase();
+  const base = native.safeName(song.artist ? `${song.artist} - ${song.title}` : song.title, 120);
+  const staging = await mkdtemp(path.join(task.dir, '.xj-music-'));
+  const file = native.uniquePath(path.join(task.dir, `${base}.${format}`));
+  const lyricsFile = file.replace(/\.[^.]+$/, '.lrc');
+  let published = false;
+  let wroteLyrics = false;
+  try {
+    const input = path.join(staging, 'source');
+    const output = path.join(staging, `output.${format}`);
+    const transfer = async (candidate, source) => {
+      const referer = { Referer: MUSIC_REFERER[candidate.platform] };
+      const sourceType = String(source.ext || '').toUpperCase();
+      if (sourceType) task.label = `源 ${sourceType}${source.bitrate ? ' · ' + (source.bitrate >= 1000 ? '无损' : source.bitrate + 'k') : ''}`;
+      let done = 0, total = 0, lastTick = Date.now(), lastBytes = 0, speed = 0;
+      const urls = [...new Set([source.url.replace(/^http:\/\//, 'https://'), source.url])];
+      await native.fetchFile(urls, { ...referer, ...source.headers }, input, AbortSignal.any([signal, AbortSignal.timeout(120000)]), (delta, size) => {
+        if (!delta) { done = 0; total = size; lastBytes = 0; speed = 0; lastTick = Date.now(); }
+        done += delta;
+        const now = Date.now();
+        if (now - lastTick > 500) { speed = (done - lastBytes) / ((now - lastTick) / 1000); lastTick = now; lastBytes = done; }
+        onProgress({ phase: 'downloading', downloaded: done, total, speed });
+      });
+      onProgress({ phase: 'audio-converting', speed: 0 });
+      if (source.decode) await source.decode(input, signal);
+      await media.convertAudio(input, output, format, candidate, { tags: settings.embedTags, headers: referer, signal }).catch((error) => {
+        signal.throwIfAborted();
+        if (['ENOENT', 'AUDIO_INCOMPLETE'].includes(error.code)) throw error;
+        throw new Error(`${sourceType || '源'}音频无法转换为 ${format.toUpperCase()}。源文件可能损坏或加密格式暂未支持。`);
+      });
+    };
+    const downloadFrom = async (candidate) => {
+      const source = await music.resolveUrl(candidate, quality, signal);
+      signal.throwIfAborted();
+      try { await transfer(candidate, source); } catch (error) {
+        signal.throwIfAborted();
+        if (!source.engine || error.code === 'ENOENT') throw error;
+        const backup = await music.resolveUrl(candidate, quality, signal, true).catch(() => { throw error; });
+        await transfer(candidate, backup);
+      }
+    };
+    let downloadedSong = song;
+    try { await downloadFrom(song); } catch (error) {
+      signal.throwIfAborted();
+      if (error.code === 'ENOENT') throw new Error('缺少 FFmpeg，请重新安装小金下载器。');
+      if (song.free) throw error;
+      onProgress({ phase: 'music-switching', downloaded: 0, total: 0, speed: 0 });
+      const alternatives = await music.findAlternatives(song, { exact: true });
+      const verified = freeSources.get(songKey(song));
+      if (verified?.source && verified.expires > Date.now()) {
+        const index = alternatives.findIndex((candidate) => songKey(candidate) === songKey(verified.source));
+        if (index >= 0) alternatives.splice(index, 1);
+        alternatives.unshift(verified.source);
+      }
+      signal.throwIfAborted();
+      for (const candidate of alternatives.slice(0, 4)) {
+        try {
+          await downloadFrom(candidate);
+          downloadedSong = candidate;
+          task.label = `${music.PROVIDERS[candidate.platform].name}音源 · ${task.label}`;
+          break;
+        } catch (failure) {
+          signal.throwIfAborted();
+          if (failure.code === 'ENOENT') throw new Error('缺少 FFmpeg，请重新安装小金下载器。');
+        }
+      }
+      if (downloadedSong === song) throw new Error(`${error.message} 暂未找到可下载的同版本音源。`);
+    }
+    const lrc = settings.saveLyrics ? await music.lyricsOf(downloadedSong, signal) : '';
+    signal.throwIfAborted();
+    await rename(output, file);
+    published = true;
+    if (lrc.trim() && !signal.aborted) {
+      wroteLyrics = await writeFile(lyricsFile, lrc, { encoding: 'utf8', flag: 'wx' }).then(() => true, () => false);
+    }
+    return file;
+  } finally {
+    await rm(staging, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    try {
+      if (published && signal.aborted) {
+        await rm(file, { force: true }).catch(() => {});
+        if (wroteLyrics) await rm(lyricsFile, { force: true }).catch(() => {});
+        signal.throwIfAborted();
+      }
+    } finally { native.releasePath(file); }
+  }
+}
+function queueSong(song, quality, musicOutput) {
+  const task = {
+    taskId: randomUUID(), id: song.id, title: song.title, author: song.artist, platform: song.platform,
+    platformName: music.PROVIDERS[song.platform]?.name || song.platform, thumbnail: song.cover, url: song.link, engine: 'music',
+    song: { ...song }, quality, musicOutput, codec: musicOutput.toUpperCase(), label: { lossless: '无损优先', high: '高品质', standard: '标准' }[quality] || '', duration: song.duration || 0,
+    status: 'queued', phase: 'queued', downloaded: 0, total: 0, speed: 0, createdAt: Date.now(),
+  };
+  tasks.set(task.taskId, task);
+  emit(task, true);
+  return task;
+}
+
 // Save the cover (native platforms — yt-dlp writes its own) and optionally re-encode to H.264.
 async function postProcess(task, file, settings, onProgress) {
-  if (!file || task.choice?.images) return file;
+  if (!file || task.choice?.images || task.engine === 'music') return file;
   if (settings.saveCover && task.engine === 'native' && task.thumbnail) {
     await media.saveCover(task.thumbnail, task.choice?.headers || {}, file).catch(() => {});
   }
@@ -259,9 +420,64 @@ function handle(channel, fn) {
 }
 
 function registerIpc() {
-  handle('app:info', async () => ({ version, platforms: PLATFORMS.map(({ id, name, engine }) => ({ id, name, engine })) }));
+  handle('app:info', async () => ({ version, platforms: PLATFORMS.map(({ id, name, engine }) => ({ id, name, engine })),
+    musicPlatforms: MUSIC_PLATFORMS.map(({ id, name }) => ({ id, name })) }));
+
+  // ---- music workspace ----
+  handle('music:search', async (platform, keyword, page) => {
+    const r = await music.search(platform, String(keyword || ''), Math.max(1, Number(page) || 1));
+    return { ...r, items: rememberSongs(r.items) };
+  });
+  handle('music:link', async (text) => {
+    const url = extractUrl(text);
+    if (!url) throw new Error('没有识别到链接。');
+    const r = await music.parseMusicLink(url);
+    if (!r) throw new Error('请输入网易云音乐、QQ 音乐、酷狗、酷我或咪咕音乐的链接。');
+    if (!r.items.length) throw new Error('链接里没有找到可识别的歌曲。');
+    return { ...r, items: rememberSongs(r.items) };
+  });
+  handle('music:match', async (line, platform) => {
+    const song = await music.matchLine(line, platform || 'auto');
+    return rememberSongs([song])[0];
+  });
+  handle('music:alternatives', async (key) => {
+    const song = songs.get(key);
+    if (!song) throw new Error('搜索结果已过期，请重新搜索。');
+    return rememberSongs(await music.findAlternatives(song));
+  });
+  handle('music:freeSource', async (key) => {
+    const song = songs.get(key);
+    if (!song || song.free || song.duration < 60) return null;
+    let entry = freeSources.get(key);
+    if (!entry || entry.expires <= Date.now()) {
+      entry = { expires: Date.now() + 180000, source: null };
+      entry.check = findDownloadableFreeSource(song).catch(() => null).then((source) => { entry.source = source; return source; });
+      freeSources.delete(key);
+      freeSources.set(key, entry);
+      if (freeSources.size > 250) freeSources.delete(freeSources.keys().next().value);
+    }
+    const source = await entry.check;
+    return source ? { platformName: music.PROVIDERS[source.platform].name } : null;
+  });
+  handle('music:download', async (keys, quality, output) => {
+    const settings = getSettings();
+    const q = ['lossless', 'high', 'standard'].includes(quality) ? quality : settings.musicQuality;
+    const format = ['wav', 'mp3'].includes(output) ? output : (settings.musicOutput === 'mp3' ? 'mp3' : 'wav');
+    const queued = [];
+    for (const key of [].concat(keys || [])) { const s = songs.get(key); if (s) queued.push(publicTask(queueSong(s, q, format))); }
+    if (!queued.length) throw new Error('搜索结果已过期，请重新搜索。');
+    persist(); pump();
+    return queued;
+  });
+  handle('music:openDir', async () => { const dir = musicDir(getSettings()); await mkdir(dir, { recursive: true }); await shell.openPath(dir); });
+  handle('music:chooseDir', async () => {
+    const result = await dialog.showOpenDialog(main, { title: '选择音乐保存位置', defaultPath: musicDir(getSettings()), properties: ['openDirectory', 'createDirectory'] });
+    if (result.canceled || !result.filePaths[0]) return getSettings();
+    return saveSettings({ musicDir: result.filePaths[0] });
+  });
 
   handle('parse', async (text) => { parsing++; try { return publicParse(await parseLink(text)); } finally { parsing--; } });
+  handle('video:search', searchVideos);
 
   // Batch: expand a playlist / collection / author page into its video links.
   handle('batch:expand', async (text) => {
@@ -315,8 +531,9 @@ function registerIpc() {
     if (task && (task.status === 'running' || task.status === 'queued')) { task.status = 'canceled'; cancels.get(id)?.(); }
     tasks.delete(id); persist();
   });
-  handle('task:clear', async () => {
-    for (const [id, t] of tasks) if (['done', 'error', 'canceled'].includes(t.status)) tasks.delete(id);
+  handle('task:clear', async (kind) => {
+    const inKind = (t) => !kind || (kind === 'music' ? t.engine === 'music' : t.engine !== 'music');
+    for (const [id, t] of tasks) if (['done', 'error', 'canceled'].includes(t.status) && inKind(t)) tasks.delete(id);
     persist();
   });
   handle('file:open', async (file) => {
@@ -325,22 +542,28 @@ function registerIpc() {
     if (error) throw new Error(error);
   });
   handle('file:reveal', async (file) => {
-    if (file && existsSync(file)) shell.showItemInFolder(file);
-    else { await mkdir(getSettings().downloadDir, { recursive: true }); shell.openPath(getSettings().downloadDir); }
+    if (file && existsSync(file)) {
+      shell.showItemInFolder(file);
+      return;
+    }
+    const dir = getSettings().downloadDir;
+    await mkdir(dir, { recursive: true });
+    const error = await shell.openPath(dir);
+    if (error) throw new Error(error);
   });
   handle('clipboard:read', async () => clipboard.readText().slice(0, 4000));
 
   handle('settings:get', async () => getSettings());
   handle('settings:set', async (patch) => { const s = await saveSettings(patch || {}); pump(); return s; });
   handle('settings:chooseDir', async () => {
-    const result = await dialog.showOpenDialog(main, { title: '选择下载保存位置', defaultPath: getSettings().downloadDir, properties: ['openDirectory', 'createDirectory'] });
+    const result = await dialog.showOpenDialog(main, { title: '选择视频保存位置', defaultPath: getSettings().downloadDir, properties: ['openDirectory', 'createDirectory'] });
     if (result.canceled || !result.filePaths[0]) return getSettings();
     return saveSettings({ downloadDir: result.filePaths[0] });
   });
 
   handle('login:status', async () => loginStatus());
   handle('login:open', async (id) => {
-    const platform = PLATFORMS.find((p) => p.id === id);
+    const platform = [...PLATFORMS, ...MUSIC_PLATFORMS].find((p) => p.id === id);
     if (!platform) throw new Error('未知平台。');
     await openLogin(platform);
     return loginStatus();
@@ -349,7 +572,7 @@ function registerIpc() {
 
   handle('engine:info', async () => {
     const exe = await tools.ensureYtdlp().catch(() => '');
-    return { ytdlp: exe ? await tools.version(exe) : '未安装', ffmpeg: existsSync(tools.ffmpeg()), runtime: tools.jsRuntime().arg.split(':')[0] };
+    return { ytdlp: exe ? await tools.version(exe) : '', ffmpeg: existsSync(tools.ffmpeg()), music: existsSync(tools.musicEngine()), runtime: tools.jsRuntime().arg.split(':')[0] };
   });
   handle('engine:update', async () => engineUpdate.run({ isBusy, manual: true }));
   handle('engine:status', async () => engineUpdate.status());
@@ -483,7 +706,9 @@ app.on('before-quit', () => { if (!quitting) { quitting = true; pauseAllForQuit(
 // While switching from the activation window to the main window there is briefly no window
 // open; only quit once the main window existed (or activation was abandoned).
 let mainOpened = false;
-app.on('window-all-closed', () => { if (quitting || !getSettings().closeToTray) app.quit(); });
+// Between the activation window closing and the main window opening there is briefly no window at
+// all (and settings are not loaded yet): that moment must not count as "the user closed everything".
+app.on('window-all-closed', () => { if (quitting || (mainOpened && !getSettings().closeToTray)) app.quit(); });
 
 app.whenReady().then(async () => {
   await loadActivation().catch(() => {}); // a read error must never block startup; it just means not activated

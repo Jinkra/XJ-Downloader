@@ -11,7 +11,7 @@ async function baseArgs(url, platform) {
   const runtime = jsRuntime();
   args.push('--no-js-runtimes', '--js-runtimes', runtime.arg);
   const proxy = await proxyFor(url);
-  if (proxy) args.push('--proxy', proxy);
+  if (proxy || getSettings().proxyMode === 'none') args.push('--proxy', proxy);
   const cookies = await cookieFile(platform);
   if (cookies) args.push('--cookies', cookies);
   return { args, env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', ...runtime.env } };
@@ -92,8 +92,13 @@ function buildChoices(info, mode = 'compatible') {
   const formats = info.formats || [];
   const video = formats.filter((f) => f.vcodec && f.vcodec !== 'none' && f.height && f.format_id);
   const audio = formats.filter((f) => f.acodec && f.acodec !== 'none' && (!f.vcodec || f.vcodec === 'none'));
-  // AAC first when compatibility matters (Opus in MP4 trips up some players).
-  const bestAudio = audio.slice().sort((a, b) => (mode === 'compatible' ? (codecName(a.acodec) === 'AAC' ? 0 : 1) - (codecName(b.acodec) === 'AAC' ? 0 : 1) : 0)
+  // The video's own soundtrack first: YouTube adds AI-dubbed tracks in other languages, often at a
+  // marginally higher bitrate, so sorting by bitrate alone picks a dub. yt-dlp marks the original
+  // track with language_preference 10 / "original" in format_note; DRC variants are skipped too.
+  // Then AAC first when compatibility matters (Opus in MP4 trips up some players), then bitrate.
+  const originality = (f) => (f.language_preference ?? 0) + (/original/i.test(f.format_note || '') ? 5 : 0) - (/drc/i.test(f.format_id + (f.format_note || '')) ? 3 : 0);
+  const bestAudio = audio.slice().sort((a, b) => originality(b) - originality(a)
+    || (mode === 'compatible' ? (codecName(a.acodec) === 'AAC' ? 0 : 1) - (codecName(b.acodec) === 'AAC' ? 0 : 1) : 0)
     || (b.abr || b.tbr || 0) - (a.abr || a.tbr || 0))[0];
   const pick = (list) => list.slice().sort((a, b) => (b.fps || 0) - (a.fps || 0) || rankOf(mode, a) - rankOf(mode, b) || (b.tbr || 0) - (a.tbr || 0))[0];
   const muxed = (v) => v.acodec && v.acodec !== 'none';
@@ -136,11 +141,7 @@ async function parse(url, platform) {
 
 // Lists the videos of a playlist / collection / channel page without resolving each one.
 async function listEntries(url, platform, limit = 500) {
-  const exe = await ensureYtdlp();
-  const { args, env } = await baseArgs(url, platform);
-  const flat = args.filter((a) => a !== '--no-playlist');
-  const output = await run(exe, ['-J', '--flat-playlist', '--yes-playlist', '--playlist-end', String(limit), ...flat, url], env, { timeout: 180000 });
-  const info = JSON.parse(output);
+  const info = await flatPlaylist(url, url, platform, limit, 180000);
   const entries = [];
   const walk = (node) => {
     for (const e of node.entries || []) {
@@ -151,6 +152,20 @@ async function listEntries(url, platform, limit = 500) {
   };
   walk(info);
   return { title: info.title || '', entries };
+}
+
+async function flatPlaylist(url, target, platform, limit, timeout, extra = []) {
+  const exe = await ensureYtdlp();
+  const { args, env } = await baseArgs(url, platform);
+  const flat = args.filter((a) => a !== '--no-playlist');
+  return JSON.parse(await run(exe, ['-J', '--flat-playlist', '--yes-playlist', '--playlist-end', String(limit), ...flat, ...extra, target], env, { timeout }));
+}
+
+async function searchEntries(keyword, platform, limit = 10) {
+  const prefix = platform.id === 'bilibili' ? 'bilisearch' : 'ytsearch';
+  const info = await flatPlaylist(platform.login, `${prefix}${limit}:${keyword}`, platform, limit, 12000,
+    ['--socket-timeout', '6', '--retries', '0', '--extractor-retries', '0']);
+  return (info.entries || []).filter(Boolean);
 }
 
 // Download one choice; reports progress as { phase, downloaded, total, speed }.
@@ -203,4 +218,4 @@ async function download(task, onProgress, register) {
   return file;
 }
 
-module.exports = { parse, listEntries, download, kill, friendlyError };
+module.exports = { parse, listEntries, searchEntries, download, kill, friendlyError };

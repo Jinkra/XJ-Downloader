@@ -1,8 +1,10 @@
 // Puts the engines into vendor/tools before packaging:
 //   yt-dlp.exe — official GitHub release, verified against its SHA2-256SUMS
 //   ffmpeg.exe — reused from 小金工具箱 when present (or XJ_FFMPEG=path)
+//   xj-music-engine.exe — built from the pinned Go music engine module
 // Set HTTPS_PROXY if GitHub is slow or blocked.
 const { createHash } = require('node:crypto');
+const { spawnSync } = require('node:child_process');
 const { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 
@@ -45,8 +47,18 @@ function ffmpeg() {
   console.log('ffmpeg.exe 来自', source);
 }
 
+function musicEngine() {
+  const result = spawnSync(process.env.XJ_GO || 'go', [
+    'build', '-mod=readonly', '-trimpath', '-ldflags=-s -w', '-o', path.join(out, 'xj-music-engine.exe'), '.',
+  ], { cwd: path.join(root, 'engines', 'music'), env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' }, stdio: 'inherit' });
+  if (result.error?.code === 'ENOENT') throw new Error('构建音乐引擎需要 Go，请安装 Go 或设置 XJ_GO。');
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error('音乐引擎构建失败。');
+}
+
 (async () => {
   mkdirSync(licenses, { recursive: true });
   ffmpeg();
+  musicEngine();
   await ytdlp();
 })().catch((error) => { console.error(error.message || error); process.exit(1); });

@@ -42,5 +42,6 @@ function jsRuntime() {
 }
 
 const ffmpeg = () => bundled('ffmpeg.exe');
+const musicEngine = () => bundled('xj-music-engine.exe');
 
-module.exports = { ensureYtdlp, version, jsRuntime, ffmpeg, userToolsDir };
+module.exports = { ensureYtdlp, version, jsRuntime, ffmpeg, musicEngine, userToolsDir };

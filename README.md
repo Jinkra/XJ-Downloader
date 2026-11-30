@@ -31,13 +31,21 @@
 
 ## 使用
 
+在视频工作区的「全网搜索」页输入关键词，可搜索 B 站、YouTube 和网页索引中的受支持平台作品。搜索结果可以打开原页面，也可以直接按平台可用的最高画质下载。「视频下载」页可粘贴视频链接或分享口令。
+
 1. 复制视频链接或分享文字，粘贴到输入框，会自动识别平台并开始解析。
 2. 选择画质，默认是「原画」，点击下载。
 3. 下载列表里可以打开文件、在文件夹中显示、取消、重试或继续。
 
-「设置」里可以修改保存位置、同时下载数和网络代理。「账号登录」页可以登录各平台账号：账号在软件内置浏览器中登录，Cookie 只保存在本机，用于解析更高画质和受限视频。
+「设置」按通用、视频下载、音乐下载和更新与诊断分组。视频和音乐可分别配置保存位置，网络代理和任务上限共用。「账号登录」页可以登录各平台账号，Cookie 只保存在本机，用于解析更高画质和受限视频。
 
 海外平台需要代理。默认跟随 Windows 系统代理，也可以改为自定义地址，例如 `http://127.0.0.1:7890`。
+
+### 音乐下载
+
+音乐工作区的「全网搜索」页可同时搜索网易云音乐、QQ 音乐、酷狗、酷我和咪咕，也可选择单个平台。「音乐下载」页用于解析歌曲、歌单和专辑的分享链接。音质决定优先获取哪一档音源，输出格式默认是 WAV，也可选 MP3。可在设置的「音乐下载」中保存默认搜索范围、音质和格式。每个已入队的任务会保留自己选定的格式。
+
+下载后由 FFmpeg 生成 PCM WAV 或 MP3。咪咕 Z3D 流在平台提供该流的文件密钥时，由音乐引擎先解码。其他格式由 FFmpeg 识别实际音频内容。设置中可开启歌词和歌曲信息，MP3 也可嵌入封面。
 
 ### 批量下载
 
@@ -53,7 +61,7 @@
 
 ### 封面、字幕、弹幕与转码
 
-设置 →「下载内容」中可以打开：
+设置 →「视频下载」中可以打开：
 
 - 保存封面图：与视频同名的 `.jpg`。
 - 下载字幕：YouTube 等平台的中英文字幕，转换为 `.srt`。
@@ -80,6 +88,7 @@
 - 抖音、快手、小红书的解析思路参考了 [Douyin_TikTok_Download_API](https://github.com/Evil0ctal/Douyin_TikTok_Download_API)、[XHS-Downloader](https://github.com/JoeanAmier/XHS-Downloader)、[KS-Downloader](https://github.com/JoeanAmier/KS-Downloader)。本项目没有复制它们的代码，而是在隐藏的内置浏览器窗口中打开作品页，截获页面自己请求的数据。请求签名由页面计算，平台更换签名算法后通常仍能使用。
 - 下载：海外平台由 yt-dlp 多线程分片下载。国内平台按 8 段并行 Range 请求下载，每段失败会重试并切换备用线路。
 - [FFmpeg](https://ffmpeg.org/)：无损合并音视频，许可证见安装目录 `resources/tools/LICENSES`。
+- 音乐引擎通过本地进程调用 [go-music-dl v1.1.8](https://github.com/guohuiyuan/go-music-dl/tree/v1.1.8)。网易云及 QQ 的备选搜索使用 [XMusicDownloader](https://github.com/jadepeng/XMusicDownloader) 和 [MusicHelper](https://github.com/cwuom/MusicHelper) 使用过的平台接口。链接入口参考 [FindMusic](https://github.com/ddaodan/FindMusic) 的平台覆盖，其公开发布物为 Android APK。引擎源码和许可证见 `engines/music`。
 
 | 文件 | 作用 |
 | --- | --- |
@@ -92,12 +101,12 @@
 
 ## 从源码运行与打包
 
-在 Windows x64 上使用 Node.js 22+。
+在 Windows x64 上使用 Node.js 22+ 和 Go 1.25.1 或更新版本。
 
 ```powershell
 npm install
 node node_modules/electron/install.js   # 如果 npm 关闭了 install 脚本
-node scripts/prepare-tools.cjs           # 下载 yt-dlp.exe 并校验 SHA-256，复制 ffmpeg.exe
+node scripts/prepare-tools.cjs           # 准备 yt-dlp.exe、ffmpeg.exe 并编译音乐引擎
 npm start
 npm run dist                             # 生成 release/XJ-Downloader-Setup-<版本>-x64.exe
 ```

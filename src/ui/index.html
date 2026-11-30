@@ -16,8 +16,12 @@
       <div><strong>小金下载器</strong><span id="version" class="mono">v</span></div>
     </div>
     <nav class="nav" aria-label="主导航">
+      <p class="nav-label">视频工作区</p>
       <button class="nav-item active" data-view="home" type="button">
-        <svg viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg><span>解析下载</span>
+        <svg viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg><span>视频下载</span>
+      </button>
+      <button class="nav-item" data-view="videoSearch" type="button">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>全网搜索</span>
       </button>
       <button class="nav-item" data-view="batch" type="button">
         <svg viewBox="0 0 24 24"><rect x="3" y="4" width="13" height="10" rx="2"/><path d="M8 18h11a2 2 0 0 0 2-2V8"/><path d="M8 21h8"/></svg><span>批量下载</span><b id="batchBadge" class="nav-badge" hidden></b>
@@ -25,6 +29,20 @@
       <button class="nav-item" data-view="tasks" type="button">
         <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>下载任务</span><b id="navBadge" class="nav-badge" hidden></b>
       </button>
+      <p class="nav-label">音乐工作区</p>
+      <button class="nav-item" data-view="music" type="button">
+        <svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><span>音乐下载</span>
+      </button>
+      <button class="nav-item" data-view="musicSearch" type="button">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>全网搜索</span>
+      </button>
+      <button class="nav-item" data-view="musicBatch" type="button">
+        <svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h8"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg><span>批量下载</span><b id="musicBatchBadge" class="nav-badge" hidden></b>
+      </button>
+      <button class="nav-item" data-view="musicTasks" type="button">
+        <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>下载任务</span><b id="musicBadge" class="nav-badge" hidden></b>
+      </button>
+      <p class="nav-label">通用</p>
       <button class="nav-item" data-view="accounts" type="button">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>账号登录</span>
       </button>
@@ -40,7 +58,7 @@
       </div>
       <button id="openFolder" class="storage" type="button" title="打开下载文件夹">
         <span class="storage-icon"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></span>
-        <span class="storage-text"><b>下载文件夹</b><span id="sideDir">—</span></span>
+        <span class="storage-text"><b id="sideFolderLabel">视频文件夹</b><span id="sideDir">—</span></span>
         <svg class="storage-go" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
       </button>
     </div>
@@ -97,7 +115,7 @@
       </section>
 
       <section class="card recent">
-        <div class="section-head"><h3>最近下载</h3><button class="link" data-go="tasks" type="button">查看全部 →</button></div>
+        <div class="section-head"><h3>最近下载</h3><div><button id="openVideoDir" class="link" type="button">打开视频文件夹</button><button class="link" data-go="tasks" type="button">查看全部 →</button></div></div>
         <ul id="recentList" class="tasks"></ul>
         <div class="empty slim"><img src="brand/xj-idle.png" alt=""><p>还没有下载记录。<br><span class="muted">解析一个链接试试吧！</span></p></div>
       </section>
@@ -105,6 +123,102 @@
       <section class="support">
         <div class="section-head bare"><h3>支持平台</h3><span class="muted small">也支持 yt-dlp 收录的 1800+ 网站</span></div>
         <ul id="platforms" class="platform-grid"></ul>
+      </section>
+    </section>
+
+    <section class="view" data-view="videoSearch" hidden>
+      <header class="page-head"><div><h2>全网视频搜索</h2><p class="muted">搜索 B 站、YouTube 和网页索引中的视频。</p></div></header>
+      <form id="videoSearchForm" class="card batch-input parse search-form" novalidate>
+        <label class="url-field">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="videoSearchQuery" type="search" placeholder="输入视频关键词" autocomplete="off" aria-label="视频关键词">
+        </label>
+        <button id="videoSearchGo" type="submit" class="primary"><span>搜索</span></button>
+      </form>
+      <p id="videoSearchStatus" class="status" role="status" aria-live="polite"></p>
+      <section id="videoResults" class="card search-results" hidden>
+        <div class="section-head"><h3 id="videoResultsTitle">搜索结果</h3></div>
+        <ul id="videoList" class="song-list"></ul>
+      </section>
+    </section>
+
+    <!-- music -->
+    <section class="view" data-view="music" hidden>
+      <div class="banner music-banner">
+        <div class="banner-sky" aria-hidden="true"><i class="note n1">♪</i><i class="note n2">♫</i><i class="note n3">♪</i></div>
+        <div class="banner-copy">
+          <span class="eyebrow"><i></i>音乐工作区 · 整首下载</span>
+          <h1>解析音乐链接<br>整首带回家</h1>
+          <p class="sub">支持歌曲、歌单、专辑链接。自动写入歌名、歌手、专辑和封面，并保存歌词。</p>
+          <form id="musicForm" class="parse" novalidate>
+            <label class="url-field">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+              <input id="musicQuery" type="text" placeholder="粘贴歌曲、歌单或专辑链接" autocomplete="off" spellcheck="false" aria-label="音乐链接">
+              <select id="musicQuality" class="quality-inline" aria-label="音质">
+                <option value="lossless">无损优先</option><option value="high">高品质 320k</option><option value="standard">标准 128k</option>
+              </select>
+              <select id="musicOutput" class="quality-inline" aria-label="输出格式"><option value="wav">WAV</option><option value="mp3">MP3</option></select>
+            </label>
+            <button id="musicGo" type="submit" class="primary"><span>解析</span></button>
+          </form>
+          <ul class="perks"><li>无损音质优先</li><li>WAV / MP3 可选</li><li>写入歌曲信息</li><li>保存歌词</li></ul>
+        </div>
+        <img class="banner-mascot" id="musicMascot" src="brand/xj-music.png" alt="">
+      </div>
+      <p id="musicStatus" class="status" role="status" aria-live="polite"></p>
+
+      <section id="musicResults" class="card music-results" hidden>
+        <div class="section-head">
+          <h3 id="musicTitle">搜索结果</h3>
+          <div class="music-actions">
+            <label class="check-all"><input id="musicAll" type="checkbox"> 全选可下载</label>
+            <button id="musicDownloadSel" class="primary small" type="button" disabled><span>下载所选</span></button>
+          </div>
+        </div>
+        <ul id="musicList" class="song-list"></ul>
+      </section>
+
+      <section class="card recent">
+        <div class="section-head"><h3>最近下载</h3><div><button id="openMusicDir" class="link" type="button">打开音乐文件夹</button><button class="link" data-go="musicTasks" type="button">查看全部 →</button></div></div>
+        <ul id="musicRecentList" class="tasks"></ul>
+        <div class="empty slim"><img src="brand/xj-idle.png" alt=""><p>还没有下载音乐。<br><span class="muted">粘贴一个音乐链接试试吧！</span></p></div>
+      </section>
+
+      <section class="support">
+        <div class="section-head bare"><h3>支持平台</h3><span class="muted small">音乐平台与快捷入口</span></div>
+        <ul id="musicPlatformCards" class="platform-grid music-platform-grid">
+          <li class="platform-shortcut"><button type="button" data-go="musicSearch"><i class="mark music-shortcut-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></i><div><b>全网搜索</b><span>跨平台搜歌</span></div></button></li>
+          <li class="platform-shortcut"><button type="button" data-go="musicBatch"><i class="mark music-shortcut-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h8"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg></i><div><b>批量下载</b><span>导入歌名和链接</span></div></button></li>
+          <li class="platform-shortcut"><button type="button" data-go="accounts"><i class="mark music-shortcut-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></i><div><b>账号登录</b><span>管理平台账号</span></div></button></li>
+        </ul>
+      </section>
+    </section>
+
+    <section class="view" data-view="musicSearch" hidden>
+      <header class="page-head"><div><h2>全网音乐搜索</h2><p class="muted">同时搜索网易云音乐、QQ 音乐、酷狗、酷我和咪咕。</p></div></header>
+      <div class="music-sources" id="musicSources" role="radiogroup" aria-label="搜索音乐平台"></div>
+      <form id="musicSearchForm" class="card batch-input parse search-form" novalidate>
+        <label class="url-field">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="musicSearchQuery" type="search" placeholder="输入歌名、歌手或专辑" autocomplete="off" aria-label="音乐关键词">
+          <select id="musicSearchQuality" class="quality-inline" aria-label="音质">
+            <option value="lossless">无损优先</option><option value="high">高品质 320k</option><option value="standard">标准 128k</option>
+          </select>
+          <select id="musicSearchOutput" class="quality-inline" aria-label="输出格式"><option value="wav">WAV</option><option value="mp3">MP3</option></select>
+        </label>
+        <button id="musicSearchGo" type="submit" class="primary music-primary"><span>搜索</span></button>
+      </form>
+      <p id="musicSearchStatus" class="status" role="status" aria-live="polite"></p>
+      <section id="musicSearchResults" class="card search-results" hidden>
+        <div class="section-head">
+          <h3 id="musicSearchTitle">搜索结果</h3>
+          <div class="music-actions">
+            <label class="check-all"><input id="musicSearchAll" type="checkbox"> 全选可下载</label>
+            <button id="musicSearchDownloadSel" class="primary small" type="button" disabled><span>下载所选</span></button>
+          </div>
+        </div>
+        <ul id="musicSearchList" class="song-list"></ul>
+        <div class="more-row"><button id="musicSearchMore" class="secondary" type="button" hidden>加载更多</button></div>
       </section>
     </section>
 
@@ -147,7 +261,7 @@
     <!-- tasks -->
     <section class="view" data-view="tasks" hidden>
       <header class="page-head">
-        <div><h2>下载任务</h2><p id="taskCount" class="muted"></p></div>
+        <div><h2>视频下载任务</h2><p id="taskCount" class="muted"></p></div>
         <div class="page-actions">
           <div class="segmented" id="taskFilter" role="radiogroup" aria-label="筛选">
             <label><input type="radio" name="tf" value="all" checked><span>全部</span></label>
@@ -160,7 +274,64 @@
       </header>
       <section class="card">
         <ul id="taskList" class="tasks"></ul>
-        <div class="empty"><img src="brand/xj-idle.png" alt=""><p>这里空空的～<br><span class="muted">回到「解析下载」粘贴一个链接吧。</span></p></div>
+        <div class="empty"><img src="brand/xj-idle.png" alt=""><p>这里空空的～<br><span class="muted">回到「视频下载」粘贴一个链接吧。</span></p></div>
+      </section>
+    </section>
+
+    <!-- music batch -->
+    <section class="view" data-view="musicBatch" hidden>
+      <header class="page-head">
+        <div><h2>批量下载音乐</h2><p class="muted">每行一首：歌名、「歌手 - 歌名」，或歌曲 / 歌单 / 专辑链接。会自动搜索匹配并加入下载，优先免费版本。</p></div>
+      </header>
+      <section class="card batch-input">
+        <textarea id="mbText" spellcheck="false" placeholder="例如：&#10;周杰伦 - 晴天&#10;起风了&#10;林俊杰 - 江南&#10;https://music.163.com/#/playlist?id=3778678（歌单，下载全部歌曲）"></textarea>
+        <div class="batch-detect" id="mbDetect"><span class="muted small">还没有输入歌曲</span></div>
+        <div class="batch-bar">
+          <div class="batch-tools">
+            <button id="mbPaste" class="secondary" type="button">粘贴剪贴板</button>
+            <label class="secondary file-btn">导入文本<input id="mbFile" type="file" accept=".txt,.csv,.md,.lrc,text/plain" hidden></label>
+            <button id="mbClear" class="secondary" type="button">清空</button>
+          </div>
+          <div class="batch-go">
+            <label class="quality-pick">平台
+              <select id="mbPlatform"><option value="auto">自动匹配（优先免费）</option><option value="netease">网易云音乐</option><option value="qq">QQ 音乐</option><option value="kugou">酷狗音乐</option><option value="kuwo">酷我音乐</option><option value="migu">咪咕音乐</option></select>
+            </label>
+            <label class="quality-pick">音质
+              <select id="mbQuality"><option value="lossless">无损优先</option><option value="high">高品质 320k</option><option value="standard">标准 128k</option></select>
+            </label>
+            <label class="quality-pick">输出格式
+              <select id="mbOutput"><option value="wav">WAV</option><option value="mp3">MP3</option></select>
+            </label>
+            <button id="mbStart" class="primary music-primary" type="button"><span>开始批量下载</span></button>
+          </div>
+        </div>
+      </section>
+      <section class="card batch-list-card" id="mbListCard" hidden>
+        <div class="section-head"><h3>批量队列 <span id="mbSummary" class="count"></span></h3>
+          <div class="batch-head-actions"><button id="mbRetry" class="link" type="button" hidden>重试失败</button><button id="mbStop" class="link" type="button" hidden>停止</button><button id="mbReset" class="link" type="button">清空队列</button></div></div>
+        <div class="activity-bar batch-progress"><i id="mbBar"></i></div>
+        <ul id="mbList" class="batch-list"></ul>
+      </section>
+    </section>
+
+    <!-- music tasks -->
+    <section class="view" data-view="musicTasks" hidden>
+      <header class="page-head">
+        <div><h2>音乐下载任务</h2><p id="musicCount" class="muted"></p></div>
+        <div class="page-actions">
+          <div class="segmented" id="musicTaskFilter" role="radiogroup" aria-label="筛选">
+            <label><input type="radio" name="mtf" value="all" checked><span>全部</span></label>
+            <label><input type="radio" name="mtf" value="active"><span>进行中</span></label>
+            <label><input type="radio" name="mtf" value="done"><span>已完成</span></label>
+            <label><input type="radio" name="mtf" value="error"><span>失败</span></label>
+          </div>
+          <button id="openMusicDir2" class="secondary" type="button">打开音乐文件夹</button>
+          <button id="clearMusicDone" class="secondary" type="button">清除已完成</button>
+        </div>
+      </header>
+      <section class="card">
+        <ul id="musicTaskList" class="tasks"></ul>
+        <div class="empty"><img src="brand/xj-idle.png" alt=""><p>还没有下载音乐～<br><span class="muted">去「音乐下载」搜一首歌吧。</span></p></div>
       </section>
     </section>
 
@@ -173,49 +344,80 @@
 
     <!-- settings -->
     <section class="view" data-view="settings" hidden>
-      <header class="page-head"><div><h2>设置</h2><p class="muted">修改会立即生效。</p></div></header>
-      <div class="settings-grid">
+      <header class="page-head"><div><h2>设置</h2><p class="muted">修改后自动保存。</p></div></header>
+      <div class="settings-tabs" role="tablist" aria-label="设置分类">
+        <button id="settingsGeneralTab" type="button" role="tab" aria-controls="settingsGeneral" aria-selected="true">通用</button>
+        <button id="settingsVideoTab" type="button" role="tab" aria-controls="settingsVideo" aria-selected="false" tabindex="-1">视频下载</button>
+        <button id="settingsMusicTab" type="button" role="tab" aria-controls="settingsMusic" aria-selected="false" tabindex="-1">音乐下载</button>
+        <button id="settingsUpdatesTab" type="button" role="tab" aria-controls="settingsUpdates" aria-selected="false" tabindex="-1">更新与诊断</button>
+      </div>
+      <section id="settingsGeneral" class="settings-grid" role="tabpanel" aria-labelledby="settingsGeneralTab">
         <section class="card group">
-          <h4>下载</h4>
-          <div class="row"><div><b>保存位置</b><span id="dirLabel" class="muted small path"></span></div><button id="chooseDir" class="secondary" type="button">更改</button></div>
-          <div class="row"><div><b>同时下载</b><span class="muted small">同时进行的任务数</span></div>
-            <select id="concurrency"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></div>
-          <label class="row toggle"><div><b>按平台分文件夹</b><span class="muted small">例如 下载目录\抖音\…</span></div><input id="subfolder" type="checkbox"><i></i></label>
-          <label class="row toggle"><div><b>原画优先兼容编码</b><span class="muted small">同分辨率下优先 H.264，任何播放器都能直接播放；关闭则优先体积更小的 AV1</span></div><input id="compatCodec" type="checkbox"><i></i></label>
-        </section>
-        <section class="card group">
-          <h4>网络代理 <span class="muted small">YouTube / X / TikTok 需要</span></h4>
+          <h3>网络代理</h3>
+          <p class="settings-caption">应用于视频和音乐的搜索、链接解析与下载。</p>
           <div class="segmented wide" role="radiogroup">
             <label><input type="radio" name="proxy" value="system"><span>跟随系统</span></label>
             <label><input type="radio" name="proxy" value="none"><span>直连</span></label>
             <label><input type="radio" name="proxy" value="custom"><span>自定义</span></label>
           </div>
-          <input id="proxyUrl" class="text" type="text" placeholder="http://127.0.0.1:7890" spellcheck="false" hidden>
+          <input id="proxyUrl" class="text" type="text" placeholder="http://127.0.0.1:7890" aria-label="代理地址" spellcheck="false" hidden>
           <p id="proxyStatus" class="muted small"></p>
         </section>
         <section class="card group">
-          <h4>下载内容 <span class="muted small">随视频一起保存</span></h4>
-          <label class="row toggle"><div><b>保存封面图</b><span class="muted small">把视频封面另存为同名 .jpg</span></div><input id="saveCover" type="checkbox"><i></i></label>
-          <label class="row toggle"><div><b>下载字幕</b><span class="muted small">YouTube 等平台的中英文字幕，转为 .srt</span></div><input id="saveSubtitle" type="checkbox"><i></i></label>
-          <label class="row toggle"><div><b>下载弹幕</b><span class="muted small">仅 B 站，保存为 .xml 弹幕文件</span></div><input id="saveDanmaku" type="checkbox"><i></i></label>
-          <label class="row toggle"><div><b>转码为 H.264</b><span class="muted small">把 AV1 / VP9 / H.265 重新编码为通用 MP4（较慢、画质略降）</span></div><input id="transcodeH264" type="checkbox"><i></i></label>
+          <h3>任务与后台</h3>
+          <label class="row"><div><b>同时下载</b><span class="muted small">视频和音乐共用任务上限</span></div>
+            <select id="concurrency" aria-label="同时下载数"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label>
+          <label class="row toggle"><div><b>关闭窗口后最小化到托盘</b><span class="muted small">从托盘图标重新打开窗口</span></div><input id="closeToTray" type="checkbox"><i></i></label>
+          <label class="row toggle"><div><b>下载完成后通知</b><span class="muted small">显示 Windows 通知</span></div><input id="notifyOnDone" type="checkbox"><i></i></label>
+          <label class="row toggle"><div><b>重启后继续未完成的下载</b></div><input id="autoResume" type="checkbox"><i></i></label>
+        </section>
+      </section>
+      <section id="settingsVideo" class="settings-grid" role="tabpanel" aria-labelledby="settingsVideoTab" hidden>
+        <section class="card group">
+          <h3>保存与画质</h3>
+          <div class="row settings-path"><div><b>视频保存位置</b><span id="dirLabel" class="muted small path"></span></div><button id="chooseDir" class="secondary" type="button">更改位置</button></div>
+          <label class="row toggle"><div><b>按平台分文件夹</b><span class="muted small">例如 视频目录\抖音</span></div><input id="subfolder" type="checkbox"><i></i></label>
+          <label class="row toggle"><div><b>同画质优先 H.264</b><span class="muted small">适用于解析和全网搜索下载</span></div><input id="compatCodec" type="checkbox"><i></i></label>
+          <label class="row toggle"><div><b>下载后转码为 H.264</b><span class="muted small">将 AV1、VP9 和 H.265 视频转为兼容的 MP4</span></div><input id="transcodeH264" type="checkbox"><i></i></label>
         </section>
         <section class="card group">
-          <h4>后台与通知</h4>
-          <label class="row toggle"><div><b>关闭窗口后最小化到托盘</b><span class="muted small">关闭窗口不退出，下载在后台继续；从托盘图标重新打开</span></div><input id="closeToTray" type="checkbox"><i></i></label>
-          <label class="row toggle"><div><b>下载完成后通知</b><span class="muted small">每个任务完成时弹出 Windows 通知</span></div><input id="notifyOnDone" type="checkbox"><i></i></label>
-          <label class="row toggle"><div><b>重启后继续未完成的下载</b><span class="muted small">上次没下完的任务，下次打开自动续传</span></div><input id="autoResume" type="checkbox"><i></i></label>
+          <h3>随视频保存</h3>
+          <label class="row toggle"><div><b>保存封面</b><span class="muted small">另存为同名 .jpg</span></div><input id="saveCover" type="checkbox"><i></i></label>
+          <label class="row toggle"><div><b>保存字幕</b><span class="muted small">YouTube 等平台提供的中英文字幕</span></div><input id="saveSubtitle" type="checkbox"><i></i></label>
+          <label class="row toggle"><div><b>保存 B 站弹幕</b><span class="muted small">另存为 .xml 文件</span></div><input id="saveDanmaku" type="checkbox"><i></i></label>
+        </section>
+      </section>
+      <section id="settingsMusic" class="settings-grid" role="tabpanel" aria-labelledby="settingsMusicTab" hidden>
+        <section class="card group">
+          <h3>保存与音质</h3>
+          <div class="row settings-path"><div><b>音乐保存位置</b><span id="musicDirLabel" class="muted small path"></span></div><button id="chooseMusicDir" class="secondary" type="button">更改位置</button></div>
+          <button id="resetMusicDir" class="link settings-reset" type="button" hidden>使用视频目录下的「音乐」文件夹</button>
+          <label class="row"><div><b>默认音质</b><span class="muted small">优先选择的平台音源档位</span></div>
+            <select id="musicQualityDefault" aria-label="默认音质"><option value="lossless">无损优先</option><option value="high">高品质 320k</option><option value="standard">标准 128k</option></select></label>
+          <label class="row"><div><b>默认输出格式</b><span class="muted small">用于链接解析、全网搜索与批量下载</span></div><select id="musicOutputDefault" aria-label="默认输出格式"><option value="wav">WAV</option><option value="mp3">MP3</option></select></label>
         </section>
         <section class="card group">
-          <h4>软件更新</h4>
+          <h3>搜索与歌曲信息</h3>
+          <label class="row"><div><b>默认搜索范围</b><span class="muted small">启动后默认选中的音乐搜索平台</span></div><select id="musicSearchPlatformDefault" aria-label="默认音乐搜索范围"><option value="all">全网</option></select></label>
+          <label class="row toggle"><div><b>保存歌词</b><span class="muted small">另存为同名 .lrc</span></div><input id="saveLyrics" type="checkbox"><i></i></label>
+          <label class="row toggle"><div><b>写入歌曲信息</b><span class="muted small">写入歌名、歌手和专辑，MP3 还可嵌入封面</span></div><input id="embedTags" type="checkbox"><i></i></label>
+        </section>
+      </section>
+      <section id="settingsUpdates" class="settings-grid" role="tabpanel" aria-labelledby="settingsUpdatesTab" hidden>
+        <section class="card group">
+          <h3>软件更新</h3>
           <div class="row"><div><b>小金下载器 <span id="appVer" class="mono"></span></b><span id="appUpdateStatus" class="muted small">启动时自动检查 GitHub 新版本</span></div><button id="checkApp" class="secondary" type="button">检查更新</button></div>
           <label class="row toggle"><div><b>启动时检查新版本</b><span class="muted small">发现新版本时提示，由你决定是否下载</span></div><input id="autoUpdate" type="checkbox"><i></i></label>
-          <h4 class="sub-h">解析引擎</h4>
-          <div class="row"><div><b>yt-dlp</b><span id="engineVer" class="muted small mono">检测中…</span></div><button id="updateEngine" class="secondary" type="button">立即更新</button></div>
-          <p id="engineStatus" class="muted small">每次启动自动静默更新，多线路测速选择最快线路。</p>
         </section>
-        <section class="card group about">
-          <h4>关于</h4>
+        <section class="card group">
+          <h3>引擎状态</h3>
+          <div class="row"><div><b>视频引擎</b><span id="engineVer" class="muted small mono">检测中…</span></div><button id="updateEngine" class="secondary" type="button">更新 yt-dlp</button></div>
+          <div class="row"><div><b>音乐引擎</b></div><span id="musicEngineStatus" class="engine-state muted">检测中…</span></div>
+          <div class="row"><div><b>FFmpeg 转码</b></div><span id="ffmpegStatus" class="engine-state muted">检测中…</span></div>
+          <p id="engineStatus" class="muted small" role="status">启动时自动检查 yt-dlp 更新。</p>
+        </section>
+        <section class="card group about settings-full">
+          <h3>关于</h3>
           <p class="small">小金下载器 <span id="aboutVer" class="mono"></span> · Made by <a class="author" href="https://jinkra.slatt.cn/" target="_blank" rel="noopener">Jinkra</a></p>
           <div class="disclaimer">
             <b>免责声明</b>
@@ -226,9 +428,9 @@
               <li>因使用本软件产生的任何纠纷或法律责任，由使用者自行承担，与开发者无关。</li>
             </ol>
           </div>
-          <p class="muted small">解析引擎基于开源项目 yt-dlp（Unlicense）与 FFmpeg（LGPL/GPL）。平台图标版权归各平台所有，仅用于标识。</p>
+          <p class="muted small">视频使用 yt-dlp，音乐使用 go-music-dl，转码使用 FFmpeg。平台图标用于标识来源。</p>
         </section>
-      </div>
+      </section>
     </section>
   </main>
 </div>

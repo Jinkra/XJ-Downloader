@@ -13,6 +13,14 @@ const PLATFORMS = [
   { id: 'tiktok', name: 'TikTok', engine: 'ytdlp', hosts: ['tiktok.com'], cookieDomains: ['tiktok.com'], login: 'https://www.tiktok.com/login' },
 ];
 const OTHER = { id: 'other', name: '其他网站', engine: 'ytdlp', hosts: [], cookieDomains: [] };
+// Music platforms (音乐工作区). Signing in lets the platform serve the tracks that account may play.
+const MUSIC_PLATFORMS = [
+  { id: 'netease', name: '网易云音乐', music: true, cookieDomains: ['music.163.com', '163.com'], login: 'https://music.163.com/#/login', mark: 'MUSIC_U' },
+  { id: 'qq', name: 'QQ 音乐', music: true, cookieDomains: ['y.qq.com', 'qq.com'], login: 'https://y.qq.com/', mark: 'qqmusic_key' },
+  { id: 'kugou', name: '酷狗音乐', music: true, cookieDomains: ['kugou.com'], login: 'https://www.kugou.com/', mark: 'KuGoo' },
+  { id: 'kuwo', name: '酷我音乐', music: true, cookieDomains: ['kuwo.cn'], login: 'https://www.kuwo.cn/', mark: 'userid' },
+  { id: 'migu', name: '咪咕音乐', music: true, cookieDomains: ['migu.cn'], login: 'https://music.migu.cn/v5/#/my', mark: 'migu_cookie_id' },
+];
 
 const SITE_PARTITION = 'persist:sites';
 const siteSession = () => session.fromPartition(SITE_PARTITION);
@@ -54,14 +62,16 @@ async function loginStatus() {
   const all = await siteSession().cookies.get({});
   const marks = { bilibili: 'SESSDATA', youtube: 'SAPISID', x: 'auth_token', tiktok: 'sessionid', douyin: 'sessionid', kuaishou: 'userId', xiaohongshu: 'web_session' };
   const result = {};
-  for (const p of PLATFORMS) {
-    result[p.id] = all.some((c) => c.name === marks[p.id] && p.cookieDomains.some((d) => c.domain.replace(/^\./, '').endsWith(d)));
+  for (const p of [...PLATFORMS, ...MUSIC_PLATFORMS]) {
+    const mark = p.mark || marks[p.id];
+    const named = (c) => c.name === mark || (p.id === 'qq' && c.name === 'qm_keyst') || (p.id === 'migu' && /token|userid|uid|passid/i.test(c.name));
+    result[p.id] = all.some((c) => named(c) && p.cookieDomains.some((d) => c.domain.replace(/^\./, '').endsWith(d)));
   }
   return result;
 }
 
 async function clearLogin(id) {
-  const platform = PLATFORMS.find((p) => p.id === id);
+  const platform = [...PLATFORMS, ...MUSIC_PLATFORMS].find((p) => p.id === id);
   if (!platform) throw new Error('未知平台。');
   const ses = siteSession();
   const all = await ses.cookies.get({});
@@ -72,4 +82,4 @@ async function clearLogin(id) {
   }
 }
 
-module.exports = { PLATFORMS, SITE_PARTITION, siteSession, extractUrl, platformOf, cookieFile, loginStatus, clearLogin };
+module.exports = { PLATFORMS, MUSIC_PLATFORMS, SITE_PARTITION, siteSession, extractUrl, platformOf, cookieFile, loginStatus, clearLogin };

@@ -71,4 +71,72 @@ async function saveCover(url, headers, videoFile) {
 
 const sizeOf = (file) => stat(file).then((s) => s.size).catch(() => 0);
 
-module.exports = { transcodeToH264, saveCover, NEEDS_TRANSCODE, sizeOf };
+function runFfmpeg(args, signal) {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const child = spawn(ffmpeg(), ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-progress', 'pipe:1', ...args], { windowsHide: true });
+    const abort = () => child.kill('SIGKILL');
+    signal.addEventListener('abort', abort, { once: true });
+    let err = '';
+    let progress = '';
+    let spawnError;
+    child.stderr.on('data', (d) => { err = (err + d).slice(-400); });
+    child.stdout.on('data', (d) => { progress = (progress + d).slice(-1000); });
+    child.on('error', (error) => { spawnError = error; });
+    child.on('close', (code) => {
+      signal.removeEventListener('abort', abort);
+      if (signal.aborted) return reject(signal.reason);
+      if (spawnError) return reject(spawnError);
+      if (code !== 0) return reject(new Error(err.trim() || 'FFmpeg 转码失败'));
+      const samples = [...progress.matchAll(/^out_time_us=(\d+)\r?$/gm)];
+      resolve(Number(samples.at(-1)?.[1] || 0) / 1e6);
+    });
+  });
+}
+
+// FFmpeg probes the actual bytes, including playable audio delivered with a platform-specific suffix.
+async function convertAudio(input, output, format, song, { tags: embedTags, headers, signal }) {
+  const rawCover = path.join(path.dirname(output), 'cover-source');
+  const cover = path.join(path.dirname(output), 'cover.jpg');
+  const tags = [];
+  if (embedTags) {
+    for (const [key, value] of Object.entries({ title: song.title, artist: song.artist, album: song.album })) {
+      if (value) tags.push('-metadata', `${key}=${value}`);
+    }
+  }
+  let hasCover = false;
+  if (format === 'mp3' && embedTags && song.cover) {
+    try {
+      const res = await siteSession().fetch(song.cover, {
+        headers: { 'User-Agent': DESKTOP_UA, ...headers }, signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+      });
+      if (res.ok && /^image\//i.test(res.headers.get('content-type') || '')) {
+        await writeFile(rawCover, Buffer.from(await res.arrayBuffer()));
+        await runFfmpeg(['-protocol_whitelist', 'file', '-i', rawCover, '-frames:v', '1', '-c:v', 'mjpeg', '-update', '1', cover], signal);
+        hasCover = true;
+      }
+    } catch {}
+  }
+  const codec = format === 'mp3'
+    ? ['-c:a', 'libmp3lame', '-q:a', '0', '-id3v2_version', '3']
+    : ['-c:a', 'pcm_s24le', '-rf64', 'auto'];
+  const convert = (attach) => runFfmpeg([
+    '-xerror', '-protocol_whitelist', 'file', '-i', input,
+    ...(attach ? ['-protocol_whitelist', 'file', '-i', cover] : []),
+    '-map', '0:a:0', '-map_metadata', embedTags ? '0' : '-1', ...tags, ...codec,
+    ...(attach ? ['-map', '1:v:0', '-c:v', 'copy', '-disposition:v:0', 'attached_pic'] : []),
+    '-f', format, output,
+  ], signal);
+  let duration;
+  try { duration = await convert(hasCover); } catch (error) {
+    if (!hasCover || signal.aborted) throw error;
+    duration = await convert(false);
+  }
+  if (duration > 0 && song.duration >= 60 && duration < Math.min(song.duration - 12, song.duration * 0.9)) {
+    const error = new Error('平台只返回了试听片段或不完整的音源。');
+    error.code = 'AUDIO_INCOMPLETE';
+    throw error;
+  }
+}
+
+module.exports = { transcodeToH264, saveCover, convertAudio, NEEDS_TRANSCODE, sizeOf };

@@ -1,6 +1,6 @@
 {
   "name": "jinkra-downloader",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "小金下载器 · 全网视频原画下载",
   "main": "src/main.cjs",
   "author": "Jinkra",
@@ -38,8 +38,14 @@
           "yt-dlp.exe",
           "deno.exe",
           "ffmpeg.exe",
+          "xj-music-engine.exe",
           "LICENSES/**"
         ]
+      },
+      {
+        "from": "engines/music",
+        "to": "tools/LICENSES/xj-music-engine-source",
+        "filter": ["main.go", "go.mod", "go.sum", "LICENSE", "README.md"]
       },
       {
         "from": "vendor/updater/xj-downloader-uninstall-ui.exe",

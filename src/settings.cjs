@@ -1,6 +1,7 @@
 const { app, session } = require('electron');
 const { mkdir, readFile, rename, writeFile } = require('node:fs/promises');
 const path = require('node:path');
+const { MUSIC_PLATFORMS, siteSession } = require('./platforms.cjs');
 
 const file = () => path.join(app.getPath('userData'), 'settings.json');
 const defaults = () => ({
@@ -18,17 +19,33 @@ const defaults = () => ({
   saveSubtitle: false,      // yt-dlp platforms: save subtitles (zh/en)
   saveDanmaku: false,       // Bilibili: save danmaku (.xml)
   transcodeH264: false,     // re-encode AV1/VP9 to H.264 for universal playback
+  musicDir: '',             // music downloads ('' = <downloadDir>\音乐)
+  musicQuality: 'lossless', // lossless | high | standard (a ceiling: the best the platform allows)
+  musicOutput: 'wav',
+  musicSearchPlatform: 'all',
+  saveLyrics: true,         // save .lrc next to each song
+  embedTags: true,          // write title/artist/album and embed the cover
 });
 let current = null;
+let writes = Promise.resolve();
 
 async function loadSettings() {
   try { current = { ...defaults(), ...JSON.parse((await readFile(file(), 'utf8')).replace(/^\uFEFF/, '')) }; } catch { current = defaults(); }
-  await applyProxy();
+  try { await applyProxy(current); } catch {
+    current.proxyMode = 'system';
+    await applyProxy(current).catch(() => {});
+  }
   return current;
 }
 const getSettings = () => ({ ...current });
 
-async function saveSettings(patch) {
+function saveSettings(patch) {
+  const write = writes.then(() => persistSettings(patch));
+  writes = write.catch(() => {});
+  return write;
+}
+
+async function persistSettings(patch) {
   const next = { ...current };
   if (typeof patch.downloadDir === 'string' && patch.downloadDir) next.downloadDir = patch.downloadDir;
   if (['system', 'none', 'custom'].includes(patch.proxyMode)) next.proxyMode = patch.proxyMode;
@@ -41,22 +58,37 @@ async function saveSettings(patch) {
   if (typeof patch.subfolderByPlatform === 'boolean') next.subfolderByPlatform = patch.subfolderByPlatform;
   if (typeof patch.autoCheckUpdate === 'boolean') next.autoCheckUpdate = patch.autoCheckUpdate;
   if (['compatible', 'efficient'].includes(patch.codecMode)) next.codecMode = patch.codecMode;
-  for (const key of ['closeToTray', 'notifyOnDone', 'autoResume', 'saveCover', 'saveSubtitle', 'saveDanmaku', 'transcodeH264']) {
+  if (typeof patch.musicDir === 'string') next.musicDir = patch.musicDir;
+  if (['lossless', 'high', 'standard'].includes(patch.musicQuality)) next.musicQuality = patch.musicQuality;
+  if (['wav', 'mp3'].includes(patch.musicOutput)) next.musicOutput = patch.musicOutput;
+  if (patch.musicSearchPlatform === 'all' || MUSIC_PLATFORMS.some((platform) => platform.id === patch.musicSearchPlatform)) {
+    next.musicSearchPlatform = patch.musicSearchPlatform;
+  }
+  for (const key of ['saveLyrics', 'embedTags', 'closeToTray', 'notifyOnDone', 'autoResume', 'saveCover', 'saveSubtitle', 'saveDanmaku', 'transcodeH264']) {
     if (typeof patch[key] === 'boolean') next[key] = patch[key];
   }
+  const proxyChanged = next.proxyMode !== current.proxyMode || next.proxyUrl !== current.proxyUrl;
+  try {
+    if (proxyChanged) await applyProxy(next);
+    await mkdir(path.dirname(file()), { recursive: true });
+    const temp = file() + '.tmp';
+    await writeFile(temp, JSON.stringify(next, null, 2));
+    await rename(temp, file());
+  } catch (error) {
+    if (proxyChanged) await applyProxy(current).catch(() => {});
+    throw error;
+  }
   current = next;
-  await applyProxy();
-  await mkdir(path.dirname(file()), { recursive: true });
-  const temp = file() + '.tmp';
-  await writeFile(temp, JSON.stringify(current, null, 2));
-  await rename(temp, file());
   return getSettings();
 }
 
-// Update checks use Electron's network stack, so it follows the same proxy choice.
-async function applyProxy() {
-  const config = current.proxyMode === 'none' ? { mode: 'direct' } : current.proxyMode === 'custom' && current.proxyUrl ? { proxyRules: current.proxyUrl } : { mode: 'system' };
-  await session.defaultSession.setProxy(config).catch(() => {});
+// Search, embedded site windows, downloads and updates use these two Chromium sessions.
+async function applyProxy(settings) {
+  const config = settings.proxyMode === 'none' ? { mode: 'direct' }
+    : settings.proxyMode === 'custom' && settings.proxyUrl ? { mode: 'fixed_servers', proxyRules: settings.proxyUrl.replace(/^socks5h:/i, 'socks5:') }
+      : { mode: 'system' };
+  const results = await Promise.allSettled([session.defaultSession.setProxy(config), siteSession().setProxy(config)]);
+  if (results.some((result) => result.status === 'rejected')) throw new Error('无法应用代理设置，请检查代理地址。');
 }
 
 // Translate the proxy setting into a URL that yt-dlp understands ('' = direct).
