@@ -17,6 +17,9 @@ const author = require('./sites/author.cjs');
 const music = require('./music.cjs');
 const musicEngine = require('./music-engine.cjs');
 const { searchVideos } = require('./video-search.cjs');
+const clip = require('./clip.cjs');
+
+clip.registerScheme(); // 自定义协议必须在 app ready 之前登记
 const sites = { douyin: require('./sites/douyin.cjs'), kuaishou: require('./sites/kuaishou.cjs'), xiaohongshu: require('./sites/xiaohongshu.cjs') };
 
 const { version } = require('../package.json');
@@ -551,6 +554,23 @@ function registerIpc() {
     const error = await shell.openPath(dir);
     if (error) throw new Error(error);
   });
+  // ---------- 剪辑 ----------
+  handle('clip:choose', async (kind) => {
+    const video = kind === 'video';
+    const result = await dialog.showOpenDialog(main, { title: video ? '选择要剪辑的视频' : '选择要剪辑的音频',
+      defaultPath: video ? getSettings().downloadDir : musicDir(getSettings()), properties: ['openFile'],
+      filters: [video ? { name: '视频', extensions: clip.VIDEO_EXT } : { name: '音频', extensions: clip.AUDIO_EXT }, { name: '所有文件', extensions: ['*'] }] });
+    return result.canceled || !result.filePaths[0] ? null : clip.openFile(result.filePaths[0]);
+  });
+  handle('clip:waveform', async (token) => clip.waveform(token));
+  let cancelClip = null;
+  handle('clip:cut', async (token, start, end, accurate) => {
+    if (cancelClip) throw new Error('已有剪辑正在进行。');
+    try {
+      return await clip.cut(token, start, end, { accurate, onProgress: (p) => send('clip:progress', p), register: (fn) => { cancelClip = fn; } });
+    } finally { cancelClip = null; }
+  });
+  handle('clip:cancel', async () => { cancelClip?.(); });
   handle('clipboard:read', async () => clipboard.readText().slice(0, 4000));
 
   handle('settings:get', async () => getSettings());
@@ -716,6 +736,7 @@ app.whenReady().then(async () => {
   if (quitting) return;
   await loadSettings();
   await loadTasks();
+  clip.handleProtocol();
   registerIpc();
   await engineUpdate.applyStaged();
   createMain();

@@ -25,6 +25,7 @@ const defaults = () => ({
   musicSearchPlatform: 'all',
   saveLyrics: true,         // save .lrc next to each song
   embedTags: true,          // write title/artist/album and embed the cover
+  clipboardWatch: false,    // offer to parse a supported link found on the clipboard when the window gains focus
 });
 let current = null;
 let writes = Promise.resolve();
@@ -64,7 +65,7 @@ async function persistSettings(patch) {
   if (patch.musicSearchPlatform === 'all' || MUSIC_PLATFORMS.some((platform) => platform.id === patch.musicSearchPlatform)) {
     next.musicSearchPlatform = patch.musicSearchPlatform;
   }
-  for (const key of ['saveLyrics', 'embedTags', 'closeToTray', 'notifyOnDone', 'autoResume', 'saveCover', 'saveSubtitle', 'saveDanmaku', 'transcodeH264']) {
+  for (const key of ['saveLyrics', 'embedTags', 'closeToTray', 'notifyOnDone', 'autoResume', 'saveCover', 'saveSubtitle', 'saveDanmaku', 'transcodeH264', 'clipboardWatch']) {
     if (typeof patch[key] === 'boolean') next[key] = patch[key];
   }
   const proxyChanged = next.proxyMode !== current.proxyMode || next.proxyUrl !== current.proxyUrl;

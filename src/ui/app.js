@@ -41,8 +41,8 @@ function go(view) {
   document.querySelectorAll('.view').forEach((v) => { v.hidden = v.dataset.view !== view; });
   document.querySelector('.main').scrollTop = 0;
   if (view === 'accounts') refreshLogins();
-  if (view.startsWith('music')) musicWorkspace = true;
-  else if (['home', 'videoSearch', 'batch', 'tasks'].includes(view)) musicWorkspace = false;
+  if (view.startsWith('music') || view === 'audioClip') musicWorkspace = true;
+  else if (['home', 'videoSearch', 'batch', 'tasks', 'videoClip'].includes(view)) musicWorkspace = false;
   renderWorkspaceFolder();
   if (view === 'settings' && !$('settingsUpdates').hidden) refreshEngine();
   if (view === 'home') $('url').focus();
@@ -229,9 +229,45 @@ const MUSIC_LINK = /(music\.163\.com|163cn\.tv|y\.qq\.com|c6\.y\.qq\.com|kugou\.
 function renderMusicSources() {
   $('musicSources').innerHTML = [{ id: 'all', name: '全网' }, ...musicPlatforms].map((p) => `<label><input type="radio" name="msrc" value="${p.id}" ${p.id === 'all' ? 'checked' : ''}><span>${p.id === 'all' ? '' : mark(p.id)}${esc(p.name)}</span></label>`).join('');
 }
-function songRow(s, { alt = false, showSource = false } = {}) {
+// 推荐：只在可免费下载（已成功解析）的版本里选，歌名、歌手最接近原曲优先，其次时长最接近
+function pickRecommended(original, matches) {
+  const norm = (text) => String(text || '').toLowerCase().replace(/[\s()（）\[\]【】《》·\-_'"]/g, '');
+  const closeness = (a, b) => { a = norm(a); b = norm(b); return a === b ? 2 : a && b && (a.includes(b) || b.includes(a)) ? 1 : 0; };
+  let best = null, bestScore = null;
+  for (const song of matches) {
+    if (!song.free) continue;
+    const score = [closeness(song.title, original?.title) + closeness(song.artist, original?.artist),
+      -Math.abs((song.duration || 0) - (original?.duration || 0))];
+    if (!bestScore || score[0] > bestScore[0] || (score[0] === bestScore[0] && score[1] > bestScore[1])) { best = song; bestScore = score; }
+  }
+  return best?.key;
+}
+const ALT_PREVIEW = 6;
+// 换源版本超过 ALT_PREVIEW 个时，用固定大小的弹窗展示全部，列表在弹窗内部滚动
+function showAllAlternatives(original, rowsHtml) {
+  const mask = document.createElement('div');
+  mask.className = 'modal-mask';
+  mask.innerHTML = `<section class="modal alts-modal" role="dialog" aria-modal="true">
+    <header><h3>全部版本${original ? ' · ' + esc(original.title) : ''}</h3><button class="secondary" type="button" data-close>关闭</button></header>
+    <ul class="song-list">${rowsHtml}</ul></section>`;
+  const observer = createFreeSourceObserver(mask.querySelector('.song-list'));
+  const close = () => {
+    for (const row of mask.querySelectorAll('[data-member]')) freeChecks.delete(row);
+    observer.disconnect(); mask.remove(); document.removeEventListener('keydown', onKey);
+  };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  mask.addEventListener('click', (e) => {
+    if (e.target === mask || e.target.closest('[data-close]')) { close(); return; }
+    const dl = e.target.closest('[data-dl]');
+    if (dl) downloadSongs([dl.dataset.dl]);
+  });
+  document.addEventListener('keydown', onKey);
+  document.body.append(mask);
+  mask.querySelectorAll('[data-member]').forEach((row) => observer.observe(row));
+}
+function songRow(s, { alt = false, showSource = false, recommended = false } = {}) {
   const meta = [alt || showSource ? s.platformName : '', s.artist, s.album].filter(Boolean).join(' · ');
-  const badge = s.free ? '<i class="tag free">免费</i>' : '<i class="tag vip">需会员</i>';
+  const badge = (recommended ? '<i class="tag rec">推荐</i>' : '') + (s.free ? '<i class="tag free">已成功解析</i>' : '<i class="tag vip">需会员</i>');
   const src = alt ? `${mark(s.platform)}` : `<input type="checkbox" class="pick" data-key="${esc(s.key)}">`;
   return `<li class="song${s.free ? '' : ' locked'}" data-key="${esc(s.key)}"${!s.free && s.duration >= 60 ? ' data-member' : ''}>${src}
     ${alt ? '' : `<img class="cover" loading="lazy" src="${esc(s.cover || '')}" alt="" referrerpolicy="no-referrer">`}
@@ -243,27 +279,33 @@ function songRow(s, { alt = false, showSource = false } = {}) {
 
 const freeChecks = new Set();
 let checkingFreeSources = 0;
-const freeSourceObserver = new IntersectionObserver((entries) => {
-  for (const entry of entries) {
-    if (entry.isIntersecting) freeChecks.add(entry.target);
-    else freeChecks.delete(entry.target);
-  }
-  checkVisibleFreeSources();
-}, { root: document.querySelector('.main') });
+// 滚动容器不同（主页面 / 全部版本弹窗）各用一个观察器，检测逻辑共用
+function createFreeSourceObserver(root) {
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      entry.target.freeObserver = observer;
+      if (entry.isIntersecting) freeChecks.add(entry.target);
+      else freeChecks.delete(entry.target);
+    }
+    checkVisibleFreeSources();
+  }, { root });
+  return observer;
+}
+const freeSourceObserver = createFreeSourceObserver(document.querySelector('.main'));
 
 function checkVisibleFreeSources() {
   for (const row of freeChecks) {
     if (checkingFreeSources >= 2) break;
     freeChecks.delete(row);
     if (!row.isConnected || !row.getClientRects().length) continue;
-    freeSourceObserver.unobserve(row);
+    (row.freeObserver || freeSourceObserver).unobserve(row);
     checkingFreeSources++;
     api.musicFreeSource(row.dataset.key).then((source) => {
       if (!source || !row.isConnected) return;
       row.dataset.freeSource = 'true';
       row.classList.remove('locked');
       const badge = document.createElement('i');
-      badge.textContent = '可免费下载';
+      badge.textContent = '已成功解析';
       badge.className = 'tag free';
       badge.title = `可从${source.platformName}免费下载`;
       row.querySelector('.tag.vip').after(badge);
@@ -318,6 +360,7 @@ function bindMusicPage(prefix, { linksOnly = false } = {}) {
       list.innerHTML = state.items.map((song) => songRow(song, { showSource: !linksOnly })).join('');
       list.querySelectorAll('[data-member]').forEach((row) => freeSourceObserver.observe(row));
       if (more) more.hidden = !result.hasMore;
+      if (linksOnly) autoAlternatives(list);
       control('All').checked = false;
       updatePicked();
       const partial = result.unavailable?.length ? `${result.unavailable.join('、')} 暂未响应。` : '';
@@ -368,23 +411,39 @@ function bindMusicPage(prefix, { linksOnly = false } = {}) {
     const dl = e.target.closest('[data-dl]');
     if (dl) { downloadSongs([dl.dataset.dl]); return; }
     const alt = e.target.closest('[data-alt]');
-    if (!alt) return;
+    if (alt) await toggleAlternatives(alt);
+  });
+  // 链接解析后自动为需会员的歌曲换源，逐首进行，避免并发请求过多
+  async function autoAlternatives(scope) {
+    for (const alt of [...scope.querySelectorAll('[data-alt]')]) {
+      if (!alt.isConnected) return;
+      const row = alt.closest('.song');
+      if (row.nextElementSibling?.classList.contains('alts')) continue;
+      await toggleAlternatives(alt);
+    }
+  }
+  async function toggleAlternatives(alt) {
     const row = alt.closest('.song');
     const open = row.nextElementSibling?.classList.contains('alts') ? row.nextElementSibling : null;
     if (open) { unobserveMusicRows(open); open.remove(); return; }
     alt.disabled = true; alt.textContent = '查找中…';
     try {
       const matches = await api.musicAlternatives(alt.dataset.alt);
+      const original = state.items.find((song) => song.key === alt.dataset.alt);
+      const recommendedKey = pickRecommended(original, matches);
+      const altRow = (song) => songRow(song, { alt: true, showSource: !linksOnly, recommended: song.key === recommendedKey });
       const box = document.createElement('li');
       box.className = 'alts';
       box.innerHTML = matches.length
-        ? `<p>在其他平台找到 ${matches.length} 个版本（免费的排在前面）：</p><ul class="song-list">${matches.slice(0, 6).map((song) => songRow(song, { alt: true, showSource: !linksOnly })).join('')}</ul>`
+        ? `<p>在其他平台找到 ${matches.length} 个版本（免费的排在前面）：</p><ul class="song-list">${matches.slice(0, ALT_PREVIEW).map(altRow).join('')}</ul>`
+          + (matches.length > ALT_PREVIEW ? `<button class="alts-all" type="button">查看全部 ${matches.length} 个版本</button>` : '')
         : '<p>其他平台没有找到同名同歌手的版本。</p>';
+      box.querySelector('.alts-all')?.addEventListener('click', () => showAllAlternatives(original, matches.map(altRow).join('')));
       row.after(box);
       box.querySelectorAll('[data-member]').forEach((candidate) => freeSourceObserver.observe(candidate));
     } catch (error) { toast(clean(error.message)); }
     finally { alt.disabled = false; alt.textContent = '换源'; }
-  });
+  }
 }
 bindMusicPage('music', { linksOnly: true });
 bindMusicPage('musicSearch');
@@ -828,6 +887,25 @@ for (const [index, tab] of settingsTabs.entries()) {
   });
 }
 
+// 下载页「去设置」：跳到对应设置分组，并用提示色框选动画告诉用户在这里设置
+const spotTip = document.createElement('p');
+spotTip.className = 'spot-tip';
+spotTip.textContent = '在这里设置，修改后自动保存';
+document.addEventListener('click', (e) => {
+  const trigger = e.target.closest('[data-spot]');
+  if (!trigger) return;
+  const group = $(trigger.dataset.spot);
+  go('settings');
+  selectSettingsTab($(group.closest('[role=tabpanel]').getAttribute('aria-labelledby')));
+  group.classList.remove('spotlight');
+  void group.offsetWidth; // 重新触发动画
+  group.classList.add('spotlight');
+  group.querySelector('h3').after(spotTip);
+  group.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  clearTimeout(spotTip.timer);
+  spotTip.timer = setTimeout(() => { group.classList.remove('spotlight'); spotTip.remove(); }, 4000);
+});
+
 function musicFolder() {
   return settings.musicDir || (settings.downloadDir ? `${settings.downloadDir.replace(/[\\/]+$/, '')}\\音乐` : '');
 }
@@ -854,7 +932,7 @@ function renderSettings() {
   $('subfolder').checked = settings.subfolderByPlatform;
   $('autoUpdate').checked = settings.autoCheckUpdate !== false;
   $('compatCodec').checked = settings.codecMode !== 'efficient';
-  for (const key of ['saveCover', 'saveSubtitle', 'saveDanmaku', 'transcodeH264', 'closeToTray', 'notifyOnDone', 'autoResume', 'saveLyrics', 'embedTags']) $(key).checked = !!settings[key];
+  for (const key of ['saveCover', 'saveSubtitle', 'saveDanmaku', 'transcodeH264', 'closeToTray', 'notifyOnDone', 'autoResume', 'saveLyrics', 'embedTags', 'clipboardWatch']) $(key).checked = !!settings[key];
   $('musicDirLabel').textContent = musicFolder();
   $('resetMusicDir').hidden = !settings.musicDir;
   $('musicQualityDefault').value = settings.musicQuality || 'lossless';
@@ -891,7 +969,7 @@ $('musicSearchPlatformDefault').addEventListener('change', () => save({ musicSea
 for (const id of ['musicQuality', 'musicSearchQuality', 'mbQuality', 'musicOutput', 'musicSearchOutput', 'mbOutput']) {
   $(id).addEventListener('change', () => { $(id).dataset.touched = '1'; });
 }
-for (const key of ['saveCover', 'saveSubtitle', 'saveDanmaku', 'transcodeH264', 'closeToTray', 'notifyOnDone', 'autoResume', 'saveLyrics', 'embedTags']) {
+for (const key of ['saveCover', 'saveSubtitle', 'saveDanmaku', 'transcodeH264', 'closeToTray', 'notifyOnDone', 'autoResume', 'saveLyrics', 'embedTags', 'clipboardWatch']) {
   $(key).addEventListener('change', () => save({ [key]: $(key).checked }));
 }
 document.querySelectorAll('input[name=proxy]').forEach((r) => r.addEventListener('change', () => save({ proxyMode: r.value })));
@@ -999,3 +1077,192 @@ $('checkApp').addEventListener('click', async () => {
 // Broken cover images (hotlink-protected CDNs) fall back to the placeholder background.
 document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG' && e.target.closest('.thumb, .tthumb')) e.target.hidden = true; }, true);
 $('url').focus();
+
+// ---------- clipboard auto-detect ----------
+// 设置开启后，窗口获得焦点时检查剪贴板；同一个链接只询问一次
+let clipSeen = '';
+let clipTarget = null;
+async function checkClipboard() {
+  if (!settings.clipboardWatch) return;
+  const text = (await api.readClipboard().catch(() => '')).trim();
+  const link = findLink(text);
+  const url = link?.url;
+  // 只提示已知平台的视频链接或音乐平台链接，避免任意网址都弹窗
+  if (!url || url === clipSeen || (link.id === 'other' && !MUSIC_LINK.test(url))) return;
+  clipSeen = url;
+  const isMusic = MUSIC_LINK.test(url);
+  clipTarget = { text, isMusic };
+  $('clipPrompt').querySelector('span').textContent = `检测到${isMusic ? '音乐' : '视频'}链接：${url.length > 60 ? url.slice(0, 60) + '…' : url}`;
+  $('clipPrompt').hidden = false;
+}
+window.addEventListener('focus', () => { checkClipboard(); });
+$('clipPromptNo').addEventListener('click', () => { $('clipPrompt').hidden = true; });
+$('clipPromptGo').addEventListener('click', () => {
+  $('clipPrompt').hidden = true;
+  if (!clipTarget) return;
+  if (clipTarget.isMusic) {
+    go('music');
+    $('musicQuery').value = clipTarget.text;
+    $('musicForm').requestSubmit();
+  } else {
+    go('home');
+    $('url').value = clipTarget.text;
+    detect({ auto: true });
+  }
+});
+
+// ---------- 视频 / 音频剪辑 ----------
+function fmtTime(sec) {
+  sec = Math.max(0, sec || 0);
+  const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = (sec % 60).toFixed(1).padStart(4, '0');
+  return (h ? h + ':' + String(m).padStart(2, '0') : String(m).padStart(2, '0')) + ':' + s;
+}
+// 支持 1:23.5、01:02:03、83.5 等写法
+function parseTime(text) {
+  const parts = String(text).trim().split(':').map(Number);
+  if (!parts.length || parts.some((n) => !Number.isFinite(n) || n < 0)) return NaN;
+  return parts.reduce((total, n) => total * 60 + n, 0);
+}
+function bindClip(prefix, kind) {
+  const el = (suffix) => $(prefix + suffix);
+  const media = el('Media'), track = el('Track'), wave = el('Wave');
+  const sel = track.querySelector('.clip-sel'), head = track.querySelector('.clip-head');
+  const handles = { in: track.querySelector('.clip-handle.in'), out: track.querySelector('.clip-handle.out') };
+  const state = { file: null, duration: 0, in: 0, out: 0, peaks: null, playingSelection: false };
+  const report = (text, kind2) => setStatus(prefix + 'Status', text, kind2);
+
+  function render() {
+    const d = state.duration || 1;
+    const pct = (t) => (t / d * 100) + '%';
+    handles.in.style.left = pct(state.in); handles.out.style.left = pct(state.out);
+    sel.style.left = pct(state.in); sel.style.width = ((state.out - state.in) / d * 100) + '%';
+    head.style.left = pct(media.currentTime || 0);
+    el('Start').value = fmtTime(state.in); el('End').value = fmtTime(state.out);
+    el('Len').textContent = fmtTime(state.out - state.in);
+    el('Now').textContent = fmtTime(media.currentTime);
+    el('Total').textContent = fmtTime(state.duration);
+    if (wave) drawWave();
+  }
+  function drawWave() {
+    const ratio = window.devicePixelRatio || 1;
+    const w = wave.clientWidth, h = wave.clientHeight;
+    if (!w) return;
+    if (wave.width !== Math.round(w * ratio)) { wave.width = Math.round(w * ratio); wave.height = Math.round(h * ratio); }
+    const ctx = wave.getContext('2d');
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (!state.peaks) {
+      ctx.fillStyle = '#8297a8'; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('正在生成音谱波形…', w / 2, h / 2 + 4);
+      return;
+    }
+    const peaks = state.peaks, barW = w / peaks.length, mid = h / 2;
+    const inX = state.in / state.duration * w, outX = state.out / state.duration * w;
+    for (let i = 0; i < peaks.length; i++) {
+      const x = i * barW, amp = Math.max(1, peaks[i] * (h / 2 - 4));
+      ctx.fillStyle = x >= inX && x <= outX ? '#2f6f95' : '#b9cfdf';
+      ctx.fillRect(x, mid - amp, Math.max(1, barW - 0.4), amp * 2);
+    }
+  }
+  const setIn = (t) => { state.in = Math.min(Math.max(0, t), state.out - 0.1); render(); };
+  const setOut = (t) => { state.out = Math.max(Math.min(state.duration, t), state.in + 0.1); render(); };
+  const timeAt = (clientX) => {
+    const r = track.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * state.duration;
+  };
+
+  async function load(file) {
+    state.file = file; state.peaks = null;
+    el('Empty').hidden = true; el('Editor').hidden = false;
+    el('Name').textContent = file.name; el('Meta').textContent = file.path;
+    el('Progress').hidden = true; report('');
+    media.src = file.url;
+    if (kind === 'audio') {
+      api.clipWaveform(file.token).then((result) => {
+        if (state.file !== file) return;
+        state.peaks = result.peaks;
+        if (!state.duration && result.duration) { state.duration = result.duration; state.out = result.duration; }
+        render();
+      }).catch((error) => report('波形生成失败：' + clean(error.message), 'error'));
+    }
+  }
+  media.addEventListener('loadedmetadata', () => {
+    if (Number.isFinite(media.duration)) { state.duration = media.duration; state.in = 0; state.out = media.duration; }
+    el('Meta').textContent = state.file.path + (kind === 'video' && media.videoWidth ? ` · ${media.videoWidth}×${media.videoHeight}` : '');
+    render();
+  });
+  media.addEventListener('error', () => { if (state.file) report(`无法预览这个${kind === 'video' ? '视频' : '音频'}格式，仍可填写时间直接导出。`, 'error'); });
+  media.addEventListener('timeupdate', () => {
+    if (state.playingSelection && media.currentTime >= state.out) { media.pause(); state.playingSelection = false; }
+    render();
+  });
+  media.addEventListener('pause', () => { el('Play').textContent = '播放选区'; });
+  media.addEventListener('play', () => { el('Play').textContent = '暂停'; });
+
+  el('Choose').addEventListener('click', async () => {
+    const file = await api.clipChoose(kind).catch((error) => { toast(clean(error.message)); return null; });
+    if (file) load(file);
+  });
+  el('Play').addEventListener('click', () => {
+    if (!media.paused) { media.pause(); return; }
+    if (media.currentTime < state.in || media.currentTime >= state.out - 0.05) media.currentTime = state.in;
+    state.playingSelection = true;
+    media.play().catch(() => {});
+  });
+  el('SetIn').addEventListener('click', () => setIn(media.currentTime));
+  el('SetOut').addEventListener('click', () => setOut(media.currentTime));
+  for (const [field, apply] of [['Start', setIn], ['End', setOut]]) {
+    el(field).addEventListener('change', () => {
+      const t = parseTime(el(field).value);
+      if (Number.isNaN(t)) { report('时间格式应为 分:秒，例如 1:23.5', 'error'); render(); return; }
+      report(''); apply(t);
+    });
+  }
+  // 拖动入点 / 出点；点击时间轴其他位置跳转播放位置
+  track.addEventListener('pointerdown', (e) => {
+    if (!state.duration) return;
+    const which = e.target.dataset.handle;
+    track.setPointerCapture(e.pointerId);
+    const move = (ev) => {
+      const t = timeAt(ev.clientX);
+      if (which === 'in') setIn(t);
+      else if (which === 'out') setOut(t);
+      else { media.currentTime = t; render(); }
+    };
+    move(e);
+    const up = () => { track.removeEventListener('pointermove', move); track.removeEventListener('pointerup', up); };
+    track.addEventListener('pointermove', move);
+    track.addEventListener('pointerup', up);
+  });
+  track.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 1 : 0.1;
+    if (e.key === 'ArrowLeft') { media.currentTime = Math.max(0, media.currentTime - step); e.preventDefault(); }
+    else if (e.key === 'ArrowRight') { media.currentTime = Math.min(state.duration, media.currentTime + step); e.preventDefault(); }
+    else if (e.key === 'i' || e.key === 'I') setIn(media.currentTime);
+    else if (e.key === 'o' || e.key === 'O') setOut(media.currentTime);
+    else if (e.key === ' ') { el('Play').click(); e.preventDefault(); }
+    render();
+  });
+  window.addEventListener('resize', () => { if (wave && state.file) drawWave(); });
+
+  el('Go').addEventListener('click', async () => {
+    const go = el('Go');
+    if (go.dataset.running) { api.clipCancel(); return; }
+    if (!state.file) { report('请先选择文件。', 'error'); return; }
+    go.dataset.running = '1'; go.classList.add('busy'); go.querySelector('span').textContent = '取消';
+    el('Progress').hidden = false; el('Progress').firstElementChild.style.width = '0%';
+    report('正在导出片段…');
+    const off = api.onClipProgress((p) => { el('Progress').firstElementChild.style.width = Math.round(p * 100) + '%'; });
+    try {
+      const output = await api.clipCut(state.file.token, state.in, state.out, el('Accurate').checked);
+      report('已导出：' + output);
+      const status = el('Status');
+      status.insertAdjacentHTML('beforeend', ' <button class="link" type="button" data-clip-open>打开</button><button class="link" type="button" data-clip-reveal>在文件夹中显示</button>');
+      status.querySelector('[data-clip-open]').onclick = () => api.openFile(output).catch((error) => toast(clean(error.message)));
+      status.querySelector('[data-clip-reveal]').onclick = () => api.reveal(output).catch((error) => toast(clean(error.message)));
+    } catch (error) { report(clean(error.message), 'error'); el('Progress').hidden = true; }
+    finally { off(); delete go.dataset.running; go.classList.remove('busy'); go.querySelector('span').textContent = '导出片段'; }
+  });
+}
+bindClip('videoClip', 'video');
+bindClip('audioClip', 'audio');

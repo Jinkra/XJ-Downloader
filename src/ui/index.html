@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; style-src 'self'; script-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; media-src 'self' xjclip:; style-src 'self'; script-src 'self'">
 <title>小金下载器</title>
 <link rel="stylesheet" href="app.css">
 </head>
@@ -29,6 +29,9 @@
       <button class="nav-item" data-view="tasks" type="button">
         <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>下载任务</span><b id="navBadge" class="nav-badge" hidden></b>
       </button>
+      <button class="nav-item" data-view="videoClip" type="button">
+        <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></svg><span>视频剪辑</span>
+      </button>
       <p class="nav-label">音乐工作区</p>
       <button class="nav-item" data-view="music" type="button">
         <svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><span>音乐下载</span>
@@ -41,6 +44,9 @@
       </button>
       <button class="nav-item" data-view="musicTasks" type="button">
         <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>下载任务</span><b id="musicBadge" class="nav-badge" hidden></b>
+      </button>
+      <button class="nav-item" data-view="audioClip" type="button">
+        <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></svg><span>音频剪辑</span>
       </button>
       <p class="nav-label">通用</p>
       <button class="nav-item" data-view="accounts" type="button">
@@ -86,6 +92,7 @@
             <button id="parseBtn" type="submit" class="primary"><span>解析</span></button>
           </form>
           <ul class="perks"><li>最高画质原文件</li><li>无水印</li><li>音视频无损合并</li><li>图文原图</li></ul>
+          <p class="extras-tip">想一起下载封面 / 字幕 / 弹幕吗？<button class="link" type="button" data-spot="videoExtrasGroup">去设置 →</button></p>
         </div>
         <img class="banner-mascot" src="brand/xj-banner.png" alt="">
       </div>
@@ -147,7 +154,7 @@
       <div class="banner music-banner">
         <div class="banner-sky" aria-hidden="true"><i class="note n1">♪</i><i class="note n2">♫</i><i class="note n3">♪</i></div>
         <div class="banner-copy">
-          <span class="eyebrow"><i></i>音乐工作区 · 整首下载</span>
+          <span class="eyebrow"><i></i>全网音乐 · 整首下载</span>
           <h1>解析音乐链接<br>整首带回家</h1>
           <p class="sub">支持歌曲、歌单、专辑链接。自动写入歌名、歌手、专辑和封面，并保存歌词。</p>
           <form id="musicForm" class="parse" novalidate>
@@ -162,6 +169,7 @@
             <button id="musicGo" type="submit" class="primary"><span>解析</span></button>
           </form>
           <ul class="perks"><li>无损音质优先</li><li>WAV / MP3 可选</li><li>写入歌曲信息</li><li>保存歌词</li></ul>
+          <p class="extras-tip">想一起下载歌词吗？<button class="link" type="button" data-spot="musicInfoGroup">去设置 →</button></p>
         </div>
         <img class="banner-mascot" id="musicMascot" src="brand/xj-music.png" alt="">
       </div>
@@ -336,6 +344,76 @@
     </section>
 
     <!-- accounts -->
+    <section class="view clip-page" data-view="videoClip" hidden>
+      <header class="page-head">
+        <div><h2>视频剪辑</h2><p class="muted">预览画面，填写开始和结束时间或拖动入点、出点，导出选中的片段。</p></div>
+        <div class="page-actions"><button id="videoClipChoose" class="secondary solid" type="button">选择视频文件</button></div>
+      </header>
+      <section id="videoClipEmpty" class="card clip-empty">
+        <div class="empty"><img src="brand/xj-idle.png" alt=""><p>还没有选择视频。<br><span class="muted">点右上角「选择视频文件」，或剪辑刚下载好的视频。</span></p></div>
+      </section>
+      <section id="videoClipEditor" class="card clip-editor" hidden>
+        <div class="clip-file"><b id="videoClipName"></b><span id="videoClipMeta" class="muted small"></span></div>
+        <video id="videoClipMedia" class="clip-video" preload="metadata"></video>
+        <div id="videoClipTrack" class="clip-track" tabindex="0" aria-label="时间轴">
+          
+          <div class="clip-sel"></div>
+          <div class="clip-handle in" data-handle="in" title="拖动设置入点"></div>
+          <div class="clip-handle out" data-handle="out" title="拖动设置出点"></div>
+          <div class="clip-head"></div>
+        </div>
+        <div class="clip-times muted small"><span id="videoClipNow">00:00.0</span><span id="videoClipTotal">00:00.0</span></div>
+        <div class="clip-controls">
+          <button id="videoClipPlay" class="secondary" type="button">播放选区</button>
+          <button id="videoClipSetIn" class="secondary" type="button">当前位置设为入点</button>
+          <button id="videoClipSetOut" class="secondary" type="button">当前位置设为出点</button>
+          <label class="clip-field">开始<input id="videoClipStart" class="text" type="text" value="00:00.0" spellcheck="false"></label>
+          <label class="clip-field">结束<input id="videoClipEnd" class="text" type="text" value="00:00.0" spellcheck="false"></label>
+          <span class="clip-len">片段时长 <b id="videoClipLen">00:00.0</b></span>
+        </div>
+        <div class="clip-export">
+          <label class="row toggle clip-accurate"><div><b>精确剪切</b><span class="muted small">重新编码，起止点逐帧准确；关闭则无损快速，但开头会对齐到最近的关键帧</span></div><input id="videoClipAccurate" type="checkbox" checked><i></i></label>
+          <button id="videoClipGo" class="primary" type="button"><span>导出片段</span></button>
+        </div>
+        <div id="videoClipProgress" class="clip-progress" hidden><i></i></div>
+        <p id="videoClipStatus" class="status" role="status" aria-live="polite"></p>
+      </section>
+    </section>
+    <section class="view clip-page" data-view="audioClip" hidden>
+      <header class="page-head">
+        <div><h2>音频剪辑</h2><p class="muted">查看音谱波形，填写开始和结束时间或拖动入点、出点，导出选中的片段。</p></div>
+        <div class="page-actions"><button id="audioClipChoose" class="secondary solid" type="button">选择音频文件</button></div>
+      </header>
+      <section id="audioClipEmpty" class="card clip-empty">
+        <div class="empty"><img src="brand/xj-idle.png" alt=""><p>还没有选择音频。<br><span class="muted">点右上角「选择音频文件」，或剪辑刚下载好的音频。</span></p></div>
+      </section>
+      <section id="audioClipEditor" class="card clip-editor" hidden>
+        <div class="clip-file"><b id="audioClipName"></b><span id="audioClipMeta" class="muted small"></span></div>
+        <audio id="audioClipMedia" preload="auto"></audio>
+        <div id="audioClipTrack" class="clip-track audio" tabindex="0" aria-label="时间轴">
+          <canvas id="audioClipWave" class="clip-wave"></canvas>
+          <div class="clip-sel"></div>
+          <div class="clip-handle in" data-handle="in" title="拖动设置入点"></div>
+          <div class="clip-handle out" data-handle="out" title="拖动设置出点"></div>
+          <div class="clip-head"></div>
+        </div>
+        <div class="clip-times muted small"><span id="audioClipNow">00:00.0</span><span id="audioClipTotal">00:00.0</span></div>
+        <div class="clip-controls">
+          <button id="audioClipPlay" class="secondary" type="button">播放选区</button>
+          <button id="audioClipSetIn" class="secondary" type="button">当前位置设为入点</button>
+          <button id="audioClipSetOut" class="secondary" type="button">当前位置设为出点</button>
+          <label class="clip-field">开始<input id="audioClipStart" class="text" type="text" value="00:00.0" spellcheck="false"></label>
+          <label class="clip-field">结束<input id="audioClipEnd" class="text" type="text" value="00:00.0" spellcheck="false"></label>
+          <span class="clip-len">片段时长 <b id="audioClipLen">00:00.0</b></span>
+        </div>
+        <div class="clip-export">
+          <label class="row toggle clip-accurate"><div><b>精确剪切</b><span class="muted small">重新编码，起止点精确；关闭则直接复制音频数据，速度最快</span></div><input id="audioClipAccurate" type="checkbox" ><i></i></label>
+          <button id="audioClipGo" class="primary" type="button"><span>导出片段</span></button>
+        </div>
+        <div id="audioClipProgress" class="clip-progress" hidden><i></i></div>
+        <p id="audioClipStatus" class="status" role="status" aria-live="polite"></p>
+      </section>
+    </section>
     <section class="view" data-view="accounts" hidden>
       <header class="page-head"><div><h2>账号登录</h2><p class="muted">登录后可下载更高画质和受限视频。登录在内置浏览器中完成，信息只保存在本机。</p></div></header>
       <ul id="logins" class="logins"></ul>
@@ -370,6 +448,7 @@
           <label class="row toggle"><div><b>关闭窗口后最小化到托盘</b><span class="muted small">从托盘图标重新打开窗口</span></div><input id="closeToTray" type="checkbox"><i></i></label>
           <label class="row toggle"><div><b>下载完成后通知</b><span class="muted small">显示 Windows 通知</span></div><input id="notifyOnDone" type="checkbox"><i></i></label>
           <label class="row toggle"><div><b>重启后继续未完成的下载</b></div><input id="autoResume" type="checkbox"><i></i></label>
+          <label class="row toggle"><div><b>剪贴板自动识别</b><span class="muted small">切回软件时，若剪贴板里有支持的视频或音乐链接，询问是否解析</span></div><input id="clipboardWatch" type="checkbox"><i></i></label>
         </section>
       </section>
       <section id="settingsVideo" class="settings-grid" role="tabpanel" aria-labelledby="settingsVideoTab" hidden>
@@ -380,7 +459,7 @@
           <label class="row toggle"><div><b>同画质优先 H.264</b><span class="muted small">适用于解析和全网搜索下载</span></div><input id="compatCodec" type="checkbox"><i></i></label>
           <label class="row toggle"><div><b>下载后转码为 H.264</b><span class="muted small">将 AV1、VP9 和 H.265 视频转为兼容的 MP4</span></div><input id="transcodeH264" type="checkbox"><i></i></label>
         </section>
-        <section class="card group">
+        <section id="videoExtrasGroup" class="card group">
           <h3>随视频保存</h3>
           <label class="row toggle"><div><b>保存封面</b><span class="muted small">另存为同名 .jpg</span></div><input id="saveCover" type="checkbox"><i></i></label>
           <label class="row toggle"><div><b>保存字幕</b><span class="muted small">YouTube 等平台提供的中英文字幕</span></div><input id="saveSubtitle" type="checkbox"><i></i></label>
@@ -396,7 +475,7 @@
             <select id="musicQualityDefault" aria-label="默认音质"><option value="lossless">无损优先</option><option value="high">高品质 320k</option><option value="standard">标准 128k</option></select></label>
           <label class="row"><div><b>默认输出格式</b><span class="muted small">用于链接解析、全网搜索与批量下载</span></div><select id="musicOutputDefault" aria-label="默认输出格式"><option value="wav">WAV</option><option value="mp3">MP3</option></select></label>
         </section>
-        <section class="card group">
+        <section id="musicInfoGroup" class="card group">
           <h3>搜索与歌曲信息</h3>
           <label class="row"><div><b>默认搜索范围</b><span class="muted small">启动后默认选中的音乐搜索平台</span></div><select id="musicSearchPlatformDefault" aria-label="默认音乐搜索范围"><option value="all">全网</option></select></label>
           <label class="row toggle"><div><b>保存歌词</b><span class="muted small">另存为同名 .lrc</span></div><input id="saveLyrics" type="checkbox"><i></i></label>
@@ -445,6 +524,7 @@
   </section>
 </div>
 <div id="toast" class="toast" role="alert" hidden></div>
+<div id="clipPrompt" class="clip-prompt" role="alert" hidden><span></span><button id="clipPromptGo" class="secondary solid" type="button">解析</button><button id="clipPromptNo" class="link" type="button">忽略</button></div>
 <script src="app.js"></script>
 </body>
 </html>
