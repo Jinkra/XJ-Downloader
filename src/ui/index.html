@@ -480,7 +480,7 @@
           <label class="row"><div><b>默认搜索范围</b><span class="muted small">启动后默认选中的音乐搜索平台</span></div><select id="musicSearchPlatformDefault" aria-label="默认音乐搜索范围"><option value="all">全网</option></select></label>
           <label class="row toggle"><div><b>保存歌词</b><span class="muted small">另存为同名 .lrc</span></div><input id="saveLyrics" type="checkbox"><i></i></label>
           <label class="row toggle"><div><b>写入歌曲信息</b><span class="muted small">写入歌名、歌手和专辑，MP3 还可嵌入封面</span></div><input id="embedTags" type="checkbox"><i></i></label>
-          <label class="row toggle"><div><b>musicdl 扩展音源</b><span class="muted small">额外接入千千、波点、汽水、5SING 等音源，用于换源和单独搜索；首次启用会下载并安装约 300 MB 运行环境</span></div><input id="musicdlEnabled" type="checkbox"><i></i></label>
+          <label class="row toggle"><div><b>MusicDL 扩展音源</b><span class="muted small">额外接入千千、波点、汽水、5SING 等音源，用于换源和单独搜索；首次启用会下载并安装约 300 MB 运行环境</span></div><input id="musicdlEnabled" type="checkbox"><i></i></label>
         </section>
       </section>
       <section id="settingsUpdates" class="settings-grid" role="tabpanel" aria-labelledby="settingsUpdatesTab" hidden>
@@ -489,14 +489,14 @@
           <div class="row"><div><b>小金下载器 <span id="appVer" class="mono"></span></b><span id="appUpdateStatus" class="muted small">启动时自动检查 GitHub 新版本</span></div><button id="checkApp" class="secondary" type="button">检查更新</button></div>
           <label class="row toggle"><div><b>启动时检查新版本</b><span class="muted small">发现新版本时提示，由你决定是否下载</span></div><input id="autoUpdate" type="checkbox"><i></i></label>
         </section>
-        <section class="card group">
+        <section id="engineGroup" class="card group">
           <h3>引擎状态</h3>
           <div class="row"><div><b>视频引擎</b><span id="engineVer" class="muted small mono">检测中…</span></div><button id="updateEngine" class="secondary" type="button">更新 yt-dlp</button></div>
           <div class="row"><div><b>音乐引擎</b><span id="musicEngineVer" class="muted small mono">检测中…</span></div><button id="updateMusicEngine" class="secondary" type="button">更新音乐引擎</button></div>
           <div class="row"><div><b>FFmpeg 转码</b></div><span id="ffmpegStatus" class="engine-state muted">检测中…</span></div>
           <p id="engineStatus" class="muted small" role="status">每次启动自动检查 yt-dlp 更新。</p>
           <p id="musicEngineMsg" class="muted small" role="status">每次启动自动检查音乐引擎更新。</p>
-          <div class="row"><div><b>musicdl 扩展音源</b><span id="musicdlMsg" class="muted small">每次启动自动检查 musicdl 更新。</span></div><button id="updateMusicdl" class="secondary" type="button">更新 musicdl</button></div>
+          <div class="row"><div><b>MusicDL 扩展音源</b><span id="musicdlMsg" class="muted small">每次启动自动检查 MusicDL 更新。</span></div><button id="updateMusicdl" class="secondary" type="button">更新 MusicDL</button></div>
         </section>
         <section class="card group about settings-full">
           <h3>关于</h3>

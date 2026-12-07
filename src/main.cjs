@@ -465,6 +465,15 @@ function registerIpc() {
     const source = await entry.check;
     return source ? { platformName: music.PROVIDERS[source.platform].name } : null;
   });
+  handle('music:preview', async (key) => {
+    const song = songs.get(key);
+    if (!song) throw new Error('搜索结果已过期，请重新搜索。');
+    const source = await music.resolveUrl(song, 'standard', AbortSignal.timeout(20000));
+    if (source.decode) throw new Error('这首歌是加密音源，下载后才能播放。');
+    const referer = MUSIC_REFERER[song.platform] ? { Referer: MUSIC_REFERER[song.platform] } : {};
+    return clip.openRemote(source.url, { 'User-Agent': require('./sites/sniffer.cjs').DESKTOP_UA, ...referer, ...source.headers });
+  });
+  handle('video:preview', async (url) => openVideoPreview(url));
   handle('music:download', async (keys, quality, output) => {
     const settings = getSettings();
     const q = ['lossless', 'high', 'standard'].includes(quality) ? quality : settings.musicQuality;
@@ -631,6 +640,25 @@ async function startupUpdates() {
 // what the parsers and yt-dlp use for higher quality or restricted videos.
 const openLogins = new Map();
 // One sign-in window per platform: parallel batch parses wait on the same window.
+// 试看：在独立窗口里打开播放页。B 站用官方外链播放器，其他平台打开作品页
+let previewWindow = null;
+function openVideoPreview(url) {
+  const link = new URL(url);
+  if (!['https:', 'http:'].includes(link.protocol)) throw new Error('视频地址无效。');
+  const bvid = link.hostname.endsWith('bilibili.com') && link.pathname.match(/\/video\/(BV\w+)/)?.[1];
+  const target = bvid ? `https://player.bilibili.com/player.html?bvid=${bvid}&autoplay=1&high_quality=1` : link.href;
+  if (!previewWindow || previewWindow.isDestroyed()) {
+    previewWindow = new BrowserWindow({ parent: main, width: 960, height: 600, title: '试看 · 小金下载器', icon: ICON, autoHideMenuBar: true,
+      webPreferences: { partition: SITE_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true } });
+    previewWindow.webContents.setUserAgent(require('./sites/sniffer.cjs').DESKTOP_UA);
+    previewWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    previewWindow.on('page-title-updated', (e) => { e.preventDefault(); });
+  }
+  previewWindow.loadURL(target);
+  previewWindow.show();
+  previewWindow.focus();
+}
+
 function openLogin(platform) {
   if (openLogins.has(platform.id)) return openLogins.get(platform.id);
   const pending = showLogin(platform).finally(() => openLogins.delete(platform.id));

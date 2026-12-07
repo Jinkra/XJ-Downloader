@@ -42,6 +42,8 @@ contextBridge.exposeInMainWorld('xj', {
   onUpdate: (fn) => { const h = (_e, u) => fn(u); ipcRenderer.on('update:available', h); return () => ipcRenderer.off('update:available', h); },
   onUpdateProgress: (fn) => { const h = (_e, p) => fn(p); ipcRenderer.on('update:progress', h); return () => ipcRenderer.off('update:progress', h); },
   openExternal: call('open:external'),
+  musicPreview: call('music:preview'),
+  videoPreview: call('video:preview'),
   clipChoose: call('clip:choose'),
   clipWaveform: call('clip:waveform'),
   clipCut: call('clip:cut'),

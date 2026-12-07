@@ -7,6 +7,7 @@ const { Readable } = require('node:stream');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { ffmpeg } = require('./tools.cjs');
+const { siteSession } = require('./platforms.cjs');
 
 const SCHEME = 'xjclip';
 const VIDEO_EXT = ['mp4', 'mkv', 'webm', 'mov', 'flv', 'avi', 'm4v', 'ts'];
@@ -26,6 +27,12 @@ function handleProtocol() {
   protocol.handle(SCHEME, async (request) => {
     const file = opened.get(new URL(request.url).hostname);
     if (!file) return new Response('Not found', { status: 404 });
+    // 试听：转发到在线音频地址，并带上平台要求的 Referer 等请求头（页面自己设不了这些头）
+    if (typeof file === 'object') {
+      const range = request.headers.get('range');
+      const res = await siteSession().fetch(file.url, { headers: { ...file.headers, ...(range ? { Range: range } : {}) } });
+      return new Response(res.body, { status: res.status, headers: res.headers });
+    }
     const { size } = await stat(file);
     const type = MIME[path.extname(file).slice(1).toLowerCase()] || 'application/octet-stream';
     const range = /bytes=(\d*)-(\d*)/.exec(request.headers.get('range') || '');
@@ -39,6 +46,15 @@ function handleProtocol() {
     return new Response(Readable.toWeb(createReadStream(file, { start, end })), { status: 206, headers: {
       'Content-Type': type, 'Content-Length': String(end - start + 1), 'Content-Range': `bytes ${start}-${end}/${size}`, 'Accept-Ranges': 'bytes' } });
   });
+}
+
+// 只保留最近的几个试听地址
+function openRemote(url, headers = {}) {
+  if (!/^https?:\/\//i.test(url)) throw new Error('试听地址无效。');
+  for (const [token, value] of opened) if (typeof value === 'object') { opened.delete(token); break; }
+  const token = randomUUID().replace(/-/g, '');
+  opened.set(token, { url, headers });
+  return `${SCHEME}://${token}/`;
 }
 
 function openFile(file) {
@@ -119,4 +135,4 @@ async function cut(token, start, end, { accurate = false, onProgress, register }
   return output;
 }
 
-module.exports = { registerScheme, handleProtocol, openFile, waveform, cut, VIDEO_EXT, AUDIO_EXT };
+module.exports = { registerScheme, handleProtocol, openFile, openRemote, waveform, cut, VIDEO_EXT, AUDIO_EXT };

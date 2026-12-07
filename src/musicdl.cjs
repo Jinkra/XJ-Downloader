@@ -107,15 +107,15 @@ function prepare({ manual = false } = {}) {
       await writeFile(bridge(), await readFile(path.join(__dirname, 'musicdl-bridge.py')));
       if (!existsSync(python())) await installPython();
       const before = await version().catch(() => '');
-      set({ state: 'checking', message: before ? `正在检查 musicdl 更新（当前 ${before}）…` : '正在安装 musicdl 及其依赖，首次约需几分钟…', version: before });
+      set({ state: 'checking', message: before ? `正在检查 MusicDL 更新（当前 ${before}）…` : '正在安装 MusicDL 及其依赖，首次约需几分钟…', version: before });
       // 部分依赖（如 construct）只有源码包，需要 setuptools 才能构建，嵌入版 Python 默认没有
       await pip(['install', '--upgrade', 'setuptools', 'wheel']);
       await pip(['install', '--upgrade', '--prefer-binary', 'musicdl']);
       const after = await version();
       set({ state: before === after ? 'latest' : 'updated', version: after,
-        message: !before ? `musicdl ${after} 已安装` : before === after ? `musicdl 已是最新版本 ${after}` : `musicdl 已更新到 ${after}` });
+        message: !before ? `MusicDL ${after} 已安装` : before === after ? `MusicDL 已是最新版本 ${after}` : `MusicDL 已更新到 ${after}` });
     } catch (error) {
-      set({ state: 'error', message: (manual ? '' : 'musicdl 准备未完成：') + error.message });
+      set({ state: 'error', message: (manual ? '' : 'MusicDL 准备未完成：') + error.message });
     }
     return status;
   })().finally(() => { running = null; });
@@ -125,7 +125,7 @@ function prepare({ manual = false } = {}) {
 const ready = () => !!status.version && existsSync(python()) && existsSync(bridge());
 
 async function search(keyword, { size = 3 } = {}) {
-  if (!ready()) throw new Error(running ? 'musicdl 正在准备中。' : 'musicdl 尚未安装。');
+  if (!ready()) throw new Error(running ? 'MusicDL 正在准备中。' : 'MusicDL 尚未安装。');
   const work = path.join(root(), 'work');
   const out = await run(python(), [bridge()], { timeout: 60000, input: JSON.stringify({ action: 'search', keyword, sources: SOURCES, size, timeout: 25, work_dir: work }) });
   rm(work, { recursive: true, force: true }).catch(() => {}); // musicdl 会写缓存文件，用完即删
@@ -135,19 +135,19 @@ async function search(keyword, { size = 3 } = {}) {
 // 转成音乐模块通用的歌曲格式；直链和请求头随歌曲保存，下载时直接使用
 const toSong = (s) => ({
   platform: 'musicdl', id: `${s.source}:${s.id}`, title: s.title, artist: s.artist, album: s.album, duration: s.duration, cover: s.cover,
-  free: !!s.url, unavailable: !s.url, sourceName: `musicdl · ${SOURCE_NAMES[s.source] || s.source.replace(/MusicClient$/, '')}`,
+  free: !!s.url, unavailable: !s.url, sourceName: `MusicDL · ${SOURCE_NAMES[s.source] || s.source.replace(/MusicClient$/, '')}`,
   link: '', direct: s.url ? { url: s.url, ext: s.ext || 'mp3', headers: { ...s.headers, ...(s.cookie ? { Cookie: s.cookie } : {}) } } : null,
   lyric: s.lyric || '',
 });
 
 const provider = {
-  name: 'musicdl 扩展音源',
+  name: 'MusicDL 扩展音源',
   async search(keyword) {
     return { items: (await search(keyword)).map(toSong), hasMore: false };
   },
   async resolve(song) {
     if (song.direct?.url) return { url: song.direct.url, ext: song.direct.ext, bitrate: 0, headers: song.direct.headers };
-    throw new Error('musicdl 没有找到这首歌的可下载地址。');
+    throw new Error('MusicDL 没有找到这首歌的可下载地址。');
   },
   async lyrics(song) { return song.lyric || ''; },
   async parseLink() { return null; },

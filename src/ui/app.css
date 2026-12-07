@@ -433,3 +433,4 @@ select:focus, .text:focus { border-color: var(--accent-2); box-shadow: 0 0 0 3px
 .clip-export .primary { height: 44px; }
 .clip-progress { height: 6px; margin-top: 12px; border-radius: 3px; background: #e6eef5; overflow: hidden; }
 .clip-progress i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .2s; }
+.song .acts [data-preview].playing { border-color: #3b82f6; color: #1d5fd1; background: #e3efff; }

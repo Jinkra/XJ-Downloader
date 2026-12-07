@@ -11,7 +11,7 @@ const ICON = {
   trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
 };
 // Official platform icons (src/ui/brand/platforms); other sites get a neutral globe badge.
-const ICONS = new Set(['douyin', 'kuaishou', 'xiaohongshu', 'bilibili', 'youtube', 'x', 'tiktok', 'netease', 'qq', 'kugou', 'kuwo', 'migu']);
+const ICONS = new Set(['douyin', 'kuaishou', 'xiaohongshu', 'bilibili', 'youtube', 'x', 'tiktok', 'netease', 'qq', 'kugou', 'kuwo', 'migu', 'musicdl']);
 const mark = (id) => (ICONS.has(id) ? `<img class="mark" src="brand/platforms/${id}.png" alt="">`
   : '<i class="mark m-other"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></i>');
 
@@ -31,7 +31,13 @@ function toast(text) {
   $('toast').textContent = text; $('toast').hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3800);
 }
-function setStatus(id, text, kind = '') { $(id).textContent = text; $(id).className = 'status ' + kind; }
+function setStatus(id, text, kind = '') {
+  $(id).textContent = text; $(id).className = 'status ' + kind;
+  // 引擎导致的失败：附上跳转到「更新与诊断 → 引擎状态」的按钮
+  if (kind === 'error' && /解析引擎可能需要更新|音乐引擎|MusicDL/.test(text)) {
+    $(id).insertAdjacentHTML('beforeend', ' <button class="link" type="button" data-spot="engineGroup" data-spot-tip="点击对应引擎的「更新」按钮，更新后重新解析">去更新引擎 →</button>');
+  }
+}
 const status = (text, kind) => setStatus('parseStatus', text, kind);
 
 // ---------- navigation ----------
@@ -165,16 +171,17 @@ function renderVideoSearch(items) {
       <span class="video-placeholder">${mark(video.platform)}${video.thumbnail ? `<img class="cover searchable-thumb" loading="lazy" src="${esc(video.thumbnail)}" alt="" referrerpolicy="no-referrer">` : ''}</span>
       <div class="info"><b title="${esc(video.title)}">${esc(video.title)}</b><span>${esc([video.platformName, video.author].filter(Boolean).join(' · '))}</span></div>
       <span class="dur">${clock(video.duration)}</span>
-      <div class="acts"><button class="secondary" type="button" data-video-view="${index}">查看</button><button class="secondary solid" type="button" data-video-download="${index}">下载</button></div>
+      <div class="acts"><button class="secondary" type="button" data-video-preview="${index}">试看</button><button class="secondary" type="button" data-video-view="${index}">查看</button><button class="secondary solid" type="button" data-video-download="${index}">下载</button></div>
     </li>`).join('');
 }
 
 $('videoList').addEventListener('click', async (event) => {
   const button = event.target.closest('button');
   if (!button) return;
-  const video = videoItems[button.dataset.videoView ?? button.dataset.videoDownload];
+  const video = videoItems[button.dataset.videoView ?? button.dataset.videoDownload ?? button.dataset.videoPreview];
   if (!video) return;
   try {
+    if (button.hasAttribute('data-video-preview')) { await api.videoPreview(video.url); return; }
     if (button.hasAttribute('data-video-view')) { await api.openExternal(video.url); return; }
     button.disabled = true; button.textContent = '解析中…';
     const info = await api.parse(video.url);
@@ -227,7 +234,7 @@ $('downloadBtn').addEventListener('click', async () => {
 // ---------- music workspace ----------
 const MUSIC_LINK = /(music\.163\.com|163cn\.tv|y\.qq\.com|c6\.y\.qq\.com|kugou\.com|kuwo\.cn|migu\.cn)/i;
 function renderMusicSources() {
-  $('musicSources').innerHTML = [{ id: 'all', name: '全网' }, ...musicPlatforms, { id: 'musicdl', name: 'musicdl' }].map((p) => `<label><input type="radio" name="msrc" value="${p.id}" ${p.id === 'all' ? 'checked' : ''}><span>${p.id === 'all' ? '' : mark(p.id)}${esc(p.name)}</span></label>`).join('');
+  $('musicSources').innerHTML = [{ id: 'all', name: '全网' }, ...musicPlatforms, { id: 'musicdl', name: 'MusicDL' }].map((p) => `<label><input type="radio" name="msrc" value="${p.id}" ${p.id === 'all' ? 'checked' : ''}><span>${p.id === 'all' ? '' : mark(p.id)}${esc(p.name)}</span></label>`).join('');
 }
 // 推荐：只在可免费下载（已成功解析）的版本里选，歌名、歌手最接近原曲优先，其次时长最接近
 function pickRecommended(original, matches) {
@@ -266,6 +273,7 @@ function showAllAlternatives(original, rowsHtml) {
   mask.querySelectorAll('[data-member]').forEach((row) => observer.observe(row));
 }
 function songRow(s, { alt = false, showSource = false, recommended = false } = {}) {
+  const listen = `<button class="secondary" type="button" data-preview="${esc(s.key)}" title="在线试听">试听</button>`;
   const meta = [alt || showSource ? s.platformName : '', s.artist, s.album].filter(Boolean).join(' · ');
   const badge = (recommended ? '<i class="tag rec">推荐</i>' : '') + (s.free ? '<i class="tag free">已成功解析</i>' : '<i class="tag vip">需会员</i>');
   const src = alt ? `${mark(s.platform)}` : `<input type="checkbox" class="pick" data-key="${esc(s.key)}">`;
@@ -274,7 +282,7 @@ function songRow(s, { alt = false, showSource = false, recommended = false } = {
     <div class="info"><b class="song-title" title="${esc(s.title)}"><span class="song-title-text">${esc(s.title)}</span>${badge}</b><span>${esc(meta)}</span></div>
     <span class="dur">${clock(s.duration)}</span>
     <div class="acts">${showSource && s.link ? `<button class="secondary" type="button" data-music-view="${esc(s.link.replace(/^http:\/\//i, 'https://'))}">查看</button>` : ''}${!s.free && !alt ? `<button class="secondary" data-alt="${esc(s.key)}" title="在其他平台找同一首歌">换源</button>` : ''}
-      <button class="secondary${s.free ? ' solid' : ''}" data-dl="${esc(s.key)}">下载</button></div></li>`;
+      ${listen}<button class="secondary${s.free ? ' solid' : ''}" data-dl="${esc(s.key)}">下载</button></div></li>`;
 }
 
 const freeChecks = new Set();
@@ -900,6 +908,7 @@ document.addEventListener('click', (e) => {
   group.classList.remove('spotlight');
   void group.offsetWidth; // 重新触发动画
   group.classList.add('spotlight');
+  spotTip.textContent = trigger.dataset.spotTip || '在这里设置，修改后自动保存';
   group.querySelector('h3').after(spotTip);
   group.scrollIntoView({ behavior: 'smooth', block: 'center' });
   clearTimeout(spotTip.timer);
@@ -1287,3 +1296,35 @@ function bindClip(prefix, kind) {
 }
 bindClip('videoClip', 'video');
 bindClip('audioClip', 'audio');
+
+// ---------- 试听 ----------
+// 全局只有一个播放器：点另一首会切歌，再点同一首暂停
+const previewAudio = new Audio();
+let previewButton = null;
+function resetPreview() {
+  if (previewButton) { previewButton.textContent = '试听'; previewButton.classList.remove('playing'); }
+  previewButton = null;
+}
+previewAudio.addEventListener('ended', resetPreview);
+previewAudio.addEventListener('error', () => { if (previewButton) toast('这首歌暂时无法试听。'); resetPreview(); });
+document.addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-preview]');
+  if (!button) return;
+  if (previewButton === button) { previewAudio.pause(); resetPreview(); return; }
+  previewAudio.pause(); resetPreview();
+  previewButton = button;
+  button.textContent = '加载中…';
+  try {
+    const url = await api.musicPreview(button.dataset.preview);
+    if (previewButton !== button) return;
+    previewAudio.src = url;
+    await previewAudio.play();
+    button.textContent = '暂停'; button.classList.add('playing');
+  } catch (error) {
+    if (previewButton === button) { toast(clean(error.message)); resetPreview(); }
+  }
+});
+// 离开音乐页面或关闭弹窗不打断试听；切到视频工作区时停止
+document.querySelectorAll('.nav-item').forEach((b) => b.addEventListener('click', () => {
+  if (!b.dataset.view.startsWith('music')) { previewAudio.pause(); resetPreview(); }
+}));
