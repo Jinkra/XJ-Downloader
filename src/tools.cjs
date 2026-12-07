@@ -2,7 +2,7 @@
 const { app } = require('electron');
 const { execFile } = require('node:child_process');
 const { copyFile, mkdir, stat } = require('node:fs/promises');
-const { existsSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const path = require('node:path');
 
 const bundledDir = () => app.isPackaged
@@ -42,6 +42,20 @@ function jsRuntime() {
 }
 
 const ffmpeg = () => bundled('ffmpeg.exe');
-const musicEngine = () => bundled('xj-music-engine.exe');
+// 音乐引擎：自动更新下载的新版放在 userData，版本比安装包附带的新时才使用
+const readVersion = (file) => { try { return readFileSync(file, 'utf8').trim(); } catch { return ''; } };
+const newer = (a, b) => {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+};
+const userMusicEngine = () => path.join(userToolsDir(), 'xj-music-engine.exe');
+function musicEngineInfo() {
+  const bundledVersion = readVersion(bundled('xj-music-engine.version')) || '0.0.0';
+  const userVersion = readVersion(userMusicEngine() + '.version');
+  if (userVersion && existsSync(userMusicEngine()) && newer(userVersion, bundledVersion)) return { file: userMusicEngine(), version: userVersion };
+  return { file: bundled('xj-music-engine.exe'), version: bundledVersion };
+}
+const musicEngine = () => musicEngineInfo().file;
 
-module.exports = { ensureYtdlp, version, jsRuntime, ffmpeg, musicEngine, userToolsDir };
+module.exports = { ensureYtdlp, version, jsRuntime, ffmpeg, musicEngine, musicEngineInfo, userMusicEngine, newer, userToolsDir };

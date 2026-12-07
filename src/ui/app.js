@@ -227,7 +227,7 @@ $('downloadBtn').addEventListener('click', async () => {
 // ---------- music workspace ----------
 const MUSIC_LINK = /(music\.163\.com|163cn\.tv|y\.qq\.com|c6\.y\.qq\.com|kugou\.com|kuwo\.cn|migu\.cn)/i;
 function renderMusicSources() {
-  $('musicSources').innerHTML = [{ id: 'all', name: '全网' }, ...musicPlatforms].map((p) => `<label><input type="radio" name="msrc" value="${p.id}" ${p.id === 'all' ? 'checked' : ''}><span>${p.id === 'all' ? '' : mark(p.id)}${esc(p.name)}</span></label>`).join('');
+  $('musicSources').innerHTML = [{ id: 'all', name: '全网' }, ...musicPlatforms, { id: 'musicdl', name: 'musicdl' }].map((p) => `<label><input type="radio" name="msrc" value="${p.id}" ${p.id === 'all' ? 'checked' : ''}><span>${p.id === 'all' ? '' : mark(p.id)}${esc(p.name)}</span></label>`).join('');
 }
 // 推荐：只在可免费下载（已成功解析）的版本里选，歌名、歌手最接近原曲优先，其次时长最接近
 function pickRecommended(original, matches) {
@@ -932,7 +932,7 @@ function renderSettings() {
   $('subfolder').checked = settings.subfolderByPlatform;
   $('autoUpdate').checked = settings.autoCheckUpdate !== false;
   $('compatCodec').checked = settings.codecMode !== 'efficient';
-  for (const key of ['saveCover', 'saveSubtitle', 'saveDanmaku', 'transcodeH264', 'closeToTray', 'notifyOnDone', 'autoResume', 'saveLyrics', 'embedTags', 'clipboardWatch']) $(key).checked = !!settings[key];
+  for (const key of ['saveCover', 'saveSubtitle', 'saveDanmaku', 'transcodeH264', 'closeToTray', 'notifyOnDone', 'autoResume', 'saveLyrics', 'embedTags', 'clipboardWatch', 'musicdlEnabled']) $(key).checked = !!settings[key];
   $('musicDirLabel').textContent = musicFolder();
   $('resetMusicDir').hidden = !settings.musicDir;
   $('musicQualityDefault').value = settings.musicQuality || 'lossless';
@@ -969,7 +969,7 @@ $('musicSearchPlatformDefault').addEventListener('change', () => save({ musicSea
 for (const id of ['musicQuality', 'musicSearchQuality', 'mbQuality', 'musicOutput', 'musicSearchOutput', 'mbOutput']) {
   $(id).addEventListener('change', () => { $(id).dataset.touched = '1'; });
 }
-for (const key of ['saveCover', 'saveSubtitle', 'saveDanmaku', 'transcodeH264', 'closeToTray', 'notifyOnDone', 'autoResume', 'saveLyrics', 'embedTags', 'clipboardWatch']) {
+for (const key of ['saveCover', 'saveSubtitle', 'saveDanmaku', 'transcodeH264', 'closeToTray', 'notifyOnDone', 'autoResume', 'saveLyrics', 'embedTags', 'clipboardWatch', 'musicdlEnabled']) {
   $(key).addEventListener('change', () => save({ [key]: $(key).checked }));
 }
 document.querySelectorAll('input[name=proxy]').forEach((r) => r.addEventListener('change', () => save({ proxyMode: r.value })));
@@ -999,17 +999,22 @@ async function refreshEngine() {
   try {
     renderEngineInfo(await api.engineInfo());
     showEngineStatus(await api.engineStatus());
+    showEngineStatus(await api.musicEngineStatus());
+    showEngineStatus(await api.musicdlStatus());
   } catch (error) { $('engineStatus').textContent = clean(error.message); }
 }
 function renderEngineInfo(info) {
   $('engineVer').textContent = info.ytdlp ? `yt-dlp ${info.ytdlp} · ${info.runtime}` : '缺少 yt-dlp';
-  for (const [id, available] of [['musicEngineStatus', info.music], ['ffmpegStatus', info.ffmpeg]]) {
+  $('musicEngineVer').textContent = info.music ? `版本 ${info.musicVersion}` : '缺失';
+  $('musicEngineVer').className = 'small mono ' + (info.music ? 'muted' : 'bad');
+  for (const [id, available] of [['ffmpegStatus', info.ffmpeg]]) {
     $(id).textContent = available ? '已就绪' : '缺失';
     $(id).className = 'engine-state ' + (available ? 'ready' : 'bad');
   }
 }
 function showEngineStatus(st) {
-  if (st && st.message) { $('engineStatus').textContent = st.message; $('engineStatus').className = 'small ' + (st.state === 'error' ? 'bad' : 'muted'); }
+  const box = $({ music: 'musicEngineMsg', musicdl: 'musicdlMsg' }[st?.kind] || 'engineStatus');
+  if (st && st.message) { box.textContent = st.message; box.className = 'small ' + (st.state === 'error' ? 'bad' : 'muted'); }
   if (st?.state === 'updated') api.engineInfo().then(renderEngineInfo).catch(() => {});
 }
 api.onEngineStatus(showEngineStatus);
@@ -1019,6 +1024,22 @@ $('updateEngine').addEventListener('click', async () => {
   try { showEngineStatus(await api.updateEngine()); } catch (error) { $('engineStatus').textContent = clean(error.message); }
   b.disabled = false;
 });
+
+$('updateMusicEngine').addEventListener('click', async () => {
+  const b = $('updateMusicEngine');
+  b.disabled = true;
+  try { showEngineStatus(await api.updateMusicEngine()); } catch (error) { $('musicEngineMsg').textContent = clean(error.message); }
+  b.disabled = false;
+});
+
+$('updateMusicdl').addEventListener('click', async () => {
+  const b = $('updateMusicdl');
+  b.disabled = true;
+  try { showEngineStatus(await api.updateMusicdl()); } catch (error) { $('musicdlMsg').textContent = clean(error.message); }
+  b.disabled = false;
+});
+// 打开开关时立即开始安装，不必等下次启动
+$('musicdlEnabled').addEventListener('change', () => { if ($('musicdlEnabled').checked) $('updateMusicdl').click(); });
 
 // ---------- app update (the user decides) ----------
 let pendingUpdate = null;

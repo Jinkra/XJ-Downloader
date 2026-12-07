@@ -54,6 +54,8 @@ function musicEngine() {
   if (result.error?.code === 'ENOENT') throw new Error('构建音乐引擎需要 Go，请安装 Go 或设置 XJ_GO。');
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error('音乐引擎构建失败。');
+  // 随安装包附带的引擎版本，客户端据此判断能否用自动更新下载的新引擎
+  writeFileSync(path.join(out, 'xj-music-engine.version'), readFileSync(path.join(root, 'engines', 'music', 'VERSION'), 'utf8').trim() + '\n');
 }
 
 (async () => {

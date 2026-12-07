@@ -99,6 +99,9 @@ internal sealed class DownloaderSetup : Form {
         keepData.Visible = removing;
         status = PlaceLabel(removing ? "保留下载记录、登录信息、设置和激活记录。" : "仅为当前 Windows 用户安装。",
             301, removing ? 302 : 361, 409, 48, 9, Muted, FontStyle.Regular);
+        // 检测到已安装的版本时提前告知：安装会先自动卸载旧版，再装新版
+        string existing = removing ? null : ExistingInstall();
+        if (existing != null) SetStatus("检测到已安装的小金下载器 " + InstalledVersion(existing) + "，安装时会先自动卸载旧版（保留设置、下载记录和激活信息）。", false);
         keepData.CheckedChanged += delegate {
             SetStatus(keepData.Checked ? "保留下载记录、登录信息、设置和激活记录。" : "下载记录、登录信息、设置和激活记录将被清除（已下载的视频不受影响）。", !keepData.Checked);
         };
@@ -213,6 +216,11 @@ internal sealed class DownloaderSetup : Form {
         desktopShortcut.Enabled = taskbarGuide.Enabled = quickLaunch.Enabled = false;
         bool desktop = desktopShortcut.Checked;
         bool quick = quickLaunch.Checked;
+        // 旧版可能装在注册表记录的位置，也可能就是这次选择的目录
+        var oldInstalls = new List<string>();
+        string recorded = ExistingInstall();
+        if (recorded != null) oldInstalls.Add(recorded);
+        if (IsInstalled(target) && !oldInstalls.Exists(d => String.Equals(d.TrimEnd('\\'), target, StringComparison.OrdinalIgnoreCase))) oldInstalls.Add(target);
         headline.Text = "正在安装小金下载器";
         detail.Text = "安装完成后可直接打开。";
         SetStatus("正在准备安装文件…", false);
@@ -226,6 +234,13 @@ internal sealed class DownloaderSetup : Form {
             } else progress.Value = percent;
         });
         try {
+            foreach (string old in oldInstalls) {
+                progress.Style = ProgressBarStyle.Marquee;
+                SetStatus("正在卸载旧版 " + InstalledVersion(old) + "（保留设置、下载记录和激活信息）…", false);
+                await Task.Run(() => Uninstall(old, true));
+            }
+            progress.Style = ProgressBarStyle.Continuous;
+            SetStatus("正在准备安装文件…", false);
             await Task.Run(() => Install(target, updates, desktop, quick, false));
             complete = true;
             headline.Text = "安装完成";
@@ -324,6 +339,22 @@ internal sealed class DownloaderSetup : Form {
     private static bool IsInstalled(string folder) {
         return (File.Exists(Path.Combine(folder, ProductExe)) && File.Exists(Path.Combine(folder, Uninstaller))) ||
             (File.Exists(Path.Combine(folder, LegacyExe)) && File.Exists(Path.Combine(folder, LegacyUninstaller)));
+    }
+
+    // 注册表记录的、确实存在的安装目录；没有则返回 null
+    private static string ExistingInstall() {
+        using (RegistryKey key = Registry.CurrentUser.OpenSubKey(InstallKey)) {
+            string installed = key == null ? null : key.GetValue("InstallLocation") as string;
+            return !String.IsNullOrEmpty(installed) && IsInstalled(installed) ? installed.TrimEnd('\\') : null;
+        }
+    }
+
+    private static string InstalledVersion(string folder) {
+        try {
+            string exe = Path.Combine(folder, File.Exists(Path.Combine(folder, ProductExe)) ? ProductExe : LegacyExe);
+            string version = FileVersionInfo.GetVersionInfo(exe).ProductVersion;
+            return String.IsNullOrEmpty(version) ? "旧版" : version;
+        } catch (Exception) { return "旧版"; }
     }
 
     private static string DefaultDirectory() {

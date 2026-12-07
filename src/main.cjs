@@ -12,6 +12,8 @@ const native = require('./downloader.cjs');
 const tools = require('./tools.cjs');
 const media = require('./media.cjs');
 const engineUpdate = require('./engine-update.cjs');
+const musicEngineUpdate = require('./music-engine-update.cjs');
+const musicdl = require('./musicdl.cjs');
 const appUpdate = require('./app-update.cjs');
 const author = require('./sites/author.cjs');
 const music = require('./music.cjs');
@@ -219,7 +221,7 @@ function rememberSongs(items) {
   while (songs.size > 3000) songs.delete(songs.keys().next().value);
   return valid.map(({ platform, id, title, artist, album, duration, cover, link, free, unavailable }) => ({
     platform, id, title, artist, album, duration, cover, link, free, unavailable,
-    key: `${platform}:${id}`, platformName: music.PROVIDERS[platform]?.name || platform,
+    key: `${platform}:${id}`, platformName: songs.get(`${platform}:${id}`)?.sourceName || music.PROVIDERS[platform]?.name || platform,
   }));
 }
 
@@ -233,8 +235,9 @@ async function findDownloadableFreeSource(song) {
       if (tried.has(key)) continue;
       tried.add(key);
       try {
-        const source = await musicEngine.resolve(candidate, 'standard', signal, { anonymous: true });
-        const headers = { Referer: MUSIC_REFERER[candidate.platform], ...source.headers };
+        const source = candidate.platform === 'musicdl' ? await music.resolveUrl(candidate, 'standard', signal)
+          : await musicEngine.resolve(candidate, 'standard', signal, { anonymous: true });
+        const headers = { ...(MUSIC_REFERER[candidate.platform] ? { Referer: MUSIC_REFERER[candidate.platform] } : {}), ...source.headers };
         // Reject short previews before showing the badge. The download also checks the final audio duration.
         if (await native.probeAudio(source.url, headers, signal, candidate.duration * 10000)) return candidate;
       } catch {}
@@ -266,7 +269,7 @@ async function downloadMusic(task, onProgress, register) {
     const input = path.join(staging, 'source');
     const output = path.join(staging, `output.${format}`);
     const transfer = async (candidate, source) => {
-      const referer = { Referer: MUSIC_REFERER[candidate.platform] };
+      const referer = MUSIC_REFERER[candidate.platform] ? { Referer: MUSIC_REFERER[candidate.platform] } : {};
       const sourceType = String(source.ext || '').toUpperCase();
       if (sourceType) task.label = `源 ${sourceType}${source.bitrate ? ' · ' + (source.bitrate >= 1000 ? '无损' : source.bitrate + 'k') : ''}`;
       let done = 0, total = 0, lastTick = Date.now(), lastBytes = 0, speed = 0;
@@ -592,10 +595,14 @@ function registerIpc() {
 
   handle('engine:info', async () => {
     const exe = await tools.ensureYtdlp().catch(() => '');
-    return { ytdlp: exe ? await tools.version(exe) : '', ffmpeg: existsSync(tools.ffmpeg()), music: existsSync(tools.musicEngine()), runtime: tools.jsRuntime().arg.split(':')[0] };
+    return { ytdlp: exe ? await tools.version(exe) : '', ffmpeg: existsSync(tools.ffmpeg()), music: existsSync(tools.musicEngine()), musicVersion: tools.musicEngineInfo().version, runtime: tools.jsRuntime().arg.split(':')[0] };
   });
   handle('engine:update', async () => engineUpdate.run({ isBusy, manual: true }));
   handle('engine:status', async () => engineUpdate.status());
+  handle('engine:updateMusic', async () => musicEngineUpdate.run({ isBusy: isMusicBusy, manual: true }));
+  handle('engine:musicStatus', async () => musicEngineUpdate.status());
+  handle('musicdl:update', async () => musicdl.prepare({ manual: true }));
+  handle('musicdl:status', async () => musicdl.status());
   handle('update:check', async () => appUpdate.check());
   handle('update:install', async () => appUpdate.install((p) => send('update:progress', p)));
   handle('open:external', async (url) => { if (/^https:\/\//.test(url)) await shell.openExternal(url); });
@@ -604,12 +611,17 @@ function registerIpc() {
 const send = (channel, payload) => { if (main && !main.isDestroyed()) main.webContents.send(channel, payload); };
 let parsing = 0;
 const isBusy = () => parsing > 0 || [...tasks.values()].some((t) => t.status === 'running' && t.engine === 'ytdlp');
+const isMusicBusy = () => [...tasks.values()].some((t) => t.status === 'running' && t.engine === 'music');
 
 // Startup maintenance: refresh the engine silently, then look for a new app version.
 async function startupUpdates() {
   appUpdate.cleanupStale().catch(() => {});
   engineUpdate.onStatus((s) => send('engine:status', s));
-  await engineUpdate.run({ isBusy });
+  musicEngineUpdate.onStatus((s) => send('engine:status', s));
+  musicdl.onStatus((s) => send('engine:status', s));
+  if (getSettings().musicdlEnabled) musicdl.prepare().catch(() => {}); // 后台安装或升级，不阻塞其他更新
+  // 视频引擎和音乐引擎每次启动都检查更新，互不影响
+  await Promise.all([engineUpdate.run({ isBusy }), musicEngineUpdate.run({ isBusy: isMusicBusy })]);
   if (!getSettings().autoCheckUpdate) return;
   const update = await appUpdate.check().catch(() => null);
   if (update) send('update:available', update);
@@ -739,6 +751,7 @@ app.whenReady().then(async () => {
   clip.handleProtocol();
   registerIpc();
   await engineUpdate.applyStaged();
+  await musicEngineUpdate.applyStaged().catch(() => {});
   createMain();
   createTray();
   // Continue anything that was still downloading when the app last closed.

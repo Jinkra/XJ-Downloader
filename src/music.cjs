@@ -4,6 +4,7 @@
 // are listed but marked unavailable — nothing here works around a platform's paywall.
 const { siteSession } = require('./platforms.cjs');
 const engine = require('./music-engine.cjs');
+const musicdl = require('./musicdl.cjs');
 const { net } = require('electron');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
@@ -301,7 +302,10 @@ const migu = {
   async parseLink() { return null; },
 };
 
-const PROVIDERS = { netease, qq, kugou, kuwo, migu };
+const PROVIDERS = { netease, qq, kugou, kuwo, migu, musicdl: musicdl.provider };
+// musicdl 较慢（要逐个音源搜索并测试链接），不参与「全网」搜索，只在单独选择、换源和批量匹配时使用
+const FAST = ['netease', 'qq', 'kugou', 'kuwo', 'migu'];
+const withMusicdl = (ids) => (musicdl.ready() ? [...ids, 'musicdl'] : ids);
 const MUSIC_HOSTS = [['music.163.com', 'netease'], ['163cn.tv', 'netease'], ['y.qq.com', 'qq'], ['kugou.com', 'kugou'], ['kuwo.cn', 'kuwo'], ['migu.cn', 'migu']];
 function platformOfMusicUrl(url) {
   try {
@@ -333,7 +337,7 @@ async function resolveUrl(song, quality, signal, nativeOnly = false) {
   if (!provider || !song.id || song.unavailable) throw new Error('该歌曲暂无可下载的音源。');
   if (!song.free && song.platform === 'kuwo') throw new Error('该歌曲在酷我需要付费，当前无法下载。');
   const native = () => { signal?.throwIfAborted(); return provider.resolve(song, QUALITY[quality] || QUALITY.lossless, signal); };
-  if (nativeOnly) return native();
+  if (nativeOnly || song.platform === 'musicdl') return native();
   try {
     const source = await engine.resolve(song, quality in QUALITY ? quality : 'lossless', signal);
     return { ...source, engine: true };
@@ -342,6 +346,7 @@ async function resolveUrl(song, quality, signal, nativeOnly = false) {
 
 async function lyricsOf(song, signal) {
   if (signal?.aborted) return '';
+  if (song.platform === 'musicdl') return PROVIDERS.musicdl.lyrics(song);
   const lyric = await engine.lyrics(song, signal).catch(() => '');
   if (lyric || signal?.aborted) return lyric;
   return (await PROVIDERS[song.platform]?.lyrics(song).catch(() => '')) || '';
@@ -353,7 +358,7 @@ const isTrialClip = (s) => s.duration > 0 && s.duration < 60;
 async function search(platform, keyword, page) {
   if (!keyword.trim()) throw new Error('请输入歌名、歌手或专辑。');
   if (platform === 'all') {
-    const ids = Object.keys(PROVIDERS);
+    const ids = FAST;
     const results = await Promise.allSettled(ids.map((id) => search(id, keyword, page)));
     const groups = results.filter((result) => result.status === 'fulfilled').map((result) => result.value);
     const unavailable = ids.filter((_id, index) => results[index].status === 'rejected').map((id) => PROVIDERS[id].name);
@@ -384,7 +389,7 @@ function isFreeAlternative(song, candidate) {
 }
 async function findAlternatives(song, { exact = false } = {}) {
   const query = `${song.title} ${String(song.artist).split(/[\/,、&]/)[0]}`.trim();
-  const others = Object.keys(PROVIDERS).filter((p) => p !== song.platform);
+  const others = withMusicdl(FAST).filter((p) => p !== song.platform);
   const results = await Promise.allSettled(others.map((p) => search(p, query, 1)));
   const title = norm(song.title), artist = norm(String(song.artist).split(/[\/,、&]/)[0]);
   const matches = [];
@@ -416,7 +421,7 @@ async function matchLine(line, platform = 'auto') {
   const query = text.replace(/\s*[-–—|｜/]\s*/g, ' ').trim();
   const whole = norm(text);
   const wantsVersion = VERSION_MARK.test(text);
-  const order = platform === 'auto' ? MATCH_ORDER : [platform];
+  const order = platform === 'auto' ? withMusicdl(MATCH_ORDER) : [platform];
   const candidates = [];
   for (const [rank, p] of order.entries()) {
     let items;

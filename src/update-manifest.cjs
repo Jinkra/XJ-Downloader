@@ -29,4 +29,22 @@ function verifiedManifest(manifest) {
   return { version, size, sha256, notes };
 }
 
-module.exports = { REPO, manifestName, notesLimit, releaseFilename, manifestMessage, verifiedManifest };
+// 音乐引擎单独发布在固定的 music-engine 预发布版本里，清单用同一把密钥签名，但签名内容带不同前缀，
+// 安装包清单和引擎清单不能互相冒充。
+const ENGINE_TAG = 'music-engine';
+const engineManifestName = 'xj-music-engine.json';
+const engineFilename = (version) => `xj-music-engine-${version}.exe`;
+function engineManifestMessage({ version, size, sha256 }) {
+  return Buffer.from('xj-downloader/windows-x64/music-engine-v1\n' + JSON.stringify([version, size, sha256]));
+}
+function verifiedEngineManifest(manifest) {
+  if (!manifest || !validUpdate(manifest)) throw new Error('引擎清单格式无效。');
+  if (typeof manifest.signature !== 'string' || !/^[A-Za-z0-9+/]{86}==$/.test(manifest.signature)) throw new Error('引擎清单缺少签名。');
+  const key = readFileSync(path.join(__dirname, 'update-public-key.pem'));
+  if (!verify(null, engineManifestMessage(manifest), key, Buffer.from(manifest.signature, 'base64'))) throw new Error('引擎清单签名校验失败。');
+  const { version, size, sha256 } = manifest;
+  return { version, size, sha256 };
+}
+
+module.exports = { REPO, manifestName, notesLimit, releaseFilename, manifestMessage, verifiedManifest,
+  ENGINE_TAG, engineManifestName, engineFilename, engineManifestMessage, verifiedEngineManifest };

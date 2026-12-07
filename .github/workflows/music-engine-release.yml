@@ -1,0 +1,74 @@
+name: 音乐引擎发布
+
+# 推送 engine-v* 标签（如 engine-v1.0.1）单独发布音乐引擎，不需要发新安装包。
+# 引擎统一上传到固定的 music-engine 预发布版本，客户端每次启动从这里检查更新。
+on:
+  push:
+    tags:
+      - 'engine-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 引擎标签（如 engine-v1.0.1）
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    concurrency:
+      group: music-engine-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: engines/music/go.mod
+          cache-dependency-path: engines/music/go.sum
+      - name: 校验版本
+        shell: pwsh
+        run: |
+          $version = (Get-Content engines/music/VERSION -Raw).Trim()
+          if ($env:RELEASE_TAG -ne "engine-v$version") { throw '引擎标签与 engines/music/VERSION 不一致。' }
+      - name: 编译音乐引擎
+        shell: pwsh
+        working-directory: engines/music
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+        run: go build -mod=readonly -trimpath '-ldflags=-s -w' -o ../../engine-out/xj-music-engine.exe .
+      - name: 签名引擎清单
+        shell: pwsh
+        env:
+          XJ_UPDATE_SIGNING_KEY: ${{ secrets.XJ_UPDATE_SIGNING_KEY }}
+        run: node scripts/sign-engine.cjs engine-out/xj-music-engine.exe
+      - name: 上传到 music-engine 发布
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $version = (Get-Content engines/music/VERSION -Raw).Trim()
+          gh release view music-engine *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create music-engine --prerelease --latest=false --title '音乐引擎' --notes '小金下载器音乐引擎的自动更新源，请勿手动下载安装。'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          # 先传带版本号的引擎，再覆盖清单，客户端读到新清单时引擎一定已经可下载
+          gh release upload music-engine "engine-out/xj-music-engine-$version.exe" --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release upload music-engine 'engine-out/xj-music-engine.json' --clobber

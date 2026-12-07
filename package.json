@@ -1,6 +1,6 @@
 {
   "name": "jinkra-downloader",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "小金下载器 · 全网视频原画下载",
   "main": "src/main.cjs",
   "author": "Jinkra",
@@ -39,6 +39,7 @@
           "deno.exe",
           "ffmpeg.exe",
           "xj-music-engine.exe",
+          "xj-music-engine.version",
           "LICENSES/**"
         ]
       },
