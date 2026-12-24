@@ -1,5 +1,5 @@
-// YouTube 登录信息导入。Google 禁止在内嵌窗口登录（“此浏览器或应用可能不安全”），
-// 所以让用户在自己的浏览器里登录，再从 Firefox 或 cookies.txt 导入。
+// YouTube 登录信息的筛选与备用导入。首选方式是 browser-login.cjs 打开真正的浏览器登录；
+// 这里负责筛选 Cookie，并提供从 Firefox 或 cookies.txt 导入的备用方式。
 // Chrome / Edge 在 Windows 上对 Cookie 做了应用绑定加密，其他程序读不了，只能用 cookies.txt。
 const { spawn } = require('node:child_process');
 const { mkdtemp, readFile, rm, stat } = require('node:fs/promises');
@@ -33,10 +33,19 @@ function parseCookiesTxt(text, domains, now = Date.now() / 1000) {
   return cookies;
 }
 
-function youtubeCookies(text) {
-  const cookies = parseCookiesTxt(text, ['youtube.com', 'google.com']);
+const YOUTUBE_DOMAINS = ['youtube.com', 'google.com'];
+// 浏览器调试接口返回的 Cookie 转成 Electron 的格式，同样只保留指定域名
+const fromBrowser = (cookies, domains) => cookies.filter((c) => inDomain(c.domain.replace(/^\./, '').toLowerCase(), domains)).map((c) => ({
+  url: `http${c.secure ? 's' : ''}://${c.domain.replace(/^\./, '')}${c.path}`, name: c.name, value: c.value, path: c.path, secure: c.secure, httpOnly: c.httpOnly,
+  ...(c.domain.startsWith('.') ? { domain: c.domain } : {}),
+  ...(c.session ? {} : { expirationDate: c.expires }),
+}));
+
+// source 是 cookies.txt 的文本，或浏览器返回的 Cookie 数组
+function youtubeCookies(source) {
+  const cookies = Array.isArray(source) ? fromBrowser(source, YOUTUBE_DOMAINS) : parseCookiesTxt(source, YOUTUBE_DOMAINS);
   if (!cookies.some((c) => c.name === 'SAPISID' && new URL(c.url).hostname.endsWith('youtube.com'))) {
-    throw new Error('没有找到 YouTube 的登录信息。请先在浏览器里打开 youtube.com 并确认已登录，再重新导入。');
+    throw new Error('没有找到 YouTube 的登录信息。请在浏览器里完成登录后再重试。');
   }
   return cookies;
 }

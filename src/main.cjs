@@ -21,6 +21,7 @@ const musicEngine = require('./music-engine.cjs');
 const { searchVideos } = require('./video-search.cjs');
 const clip = require('./clip.cjs');
 const cookieImport = require('./cookie-import.cjs');
+const browserLogin = require('./browser-login.cjs');
 
 clip.registerScheme(); // 自定义协议必须在 app ready 之前登记
 const sites = { douyin: require('./sites/douyin.cjs'), kuaishou: require('./sites/kuaishou.cjs'), xiaohongshu: require('./sites/xiaohongshu.cjs') };
@@ -396,7 +397,8 @@ async function parseLink(text) {
     catch (error) {
       const signedIn = (await loginStatus())[platform.id];
       if (!platform.login || signedIn || !/Sign in to confirm|not a bot|login required|requires authentication|需要登录|请先登录/i.test(error.message)) throw error;
-      onChallenge(`${platform.name} 要求登录后才能解析：请在弹出的窗口中登录，登录完成后关闭窗口即可自动继续`);
+      onChallenge(platform.id === 'youtube' ? 'YouTube 要求登录后才能解析：请在打开的浏览器中登录，成功后窗口会自动关闭并继续解析（可能需要等半分钟）'
+        : `${platform.name} 要求登录后才能解析：请在弹出的窗口中登录，登录完成后关闭窗口即可自动继续`);
       await openLogin(platform);
       if (!(await loginStatus())[platform.id]) throw new Error(`没有检测到 ${platform.name} 登录，已取消解析。`);
       info = await ytdlp.parse(url, platform);
@@ -601,8 +603,12 @@ function registerIpc() {
     await openLogin(platform);
     return loginStatus();
   });
-  // YouTube 不能在内嵌窗口登录，从用户自己的浏览器导入；取消选择文件时返回 null
+  // YouTube 登录：打开真正的浏览器，或从用户的浏览器导入；取消选择文件时返回 null
   handle('login:importYoutube', async (source) => {
+    if (source === 'browser') {
+      await openLogin(PLATFORMS.find((p) => p.id === 'youtube'));
+      return loginStatus();
+    }
     let text;
     if (source === 'firefox') text = await cookieImport.readFirefox(await tools.ensureYtdlp());
     else {
@@ -614,7 +620,11 @@ function registerIpc() {
     await replaceLogin('youtube', cookieImport.youtubeCookies(text));
     return loginStatus();
   });
-  handle('login:clear', async (id) => { await clearLogin(id); return loginStatus(); });
+  handle('login:clear', async (id) => {
+    await clearLogin(id);
+    if (id === 'youtube') await browserLogin.clear(browserLoginDir()).catch(() => { throw new Error('软件内已退出，但登录窗口还开着，浏览器里的登录没有清除。请关闭窗口，重新登录后再退出。'); });
+    return loginStatus();
+  });
 
   handle('engine:info', async () => {
     const exe = await tools.ensureYtdlp().catch(() => '');
@@ -673,9 +683,15 @@ function openVideoPreview(url) {
   previewWindow.focus();
 }
 
+// Google 不允许在内嵌窗口登录，YouTube 的所有登录入口都改为打开电脑上真正的浏览器
+const browserLoginDir = () => path.join(app.getPath('userData'), 'browser-login');
+async function loginYoutube() {
+  await replaceLogin('youtube', cookieImport.youtubeCookies(await browserLogin.loginYoutube(browserLoginDir(), getSettings())));
+}
+
 function openLogin(platform) {
   if (openLogins.has(platform.id)) return openLogins.get(platform.id);
-  const pending = showLogin(platform).finally(() => openLogins.delete(platform.id));
+  const pending = (platform.id === 'youtube' ? loginYoutube() : showLogin(platform)).finally(() => openLogins.delete(platform.id));
   openLogins.set(platform.id, pending);
   return pending;
 }

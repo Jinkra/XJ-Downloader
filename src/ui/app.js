@@ -984,7 +984,7 @@ for (const key of ['saveCover', 'saveSubtitle', 'saveDanmaku', 'transcodeH264', 
 document.querySelectorAll('input[name=proxy]').forEach((r) => r.addEventListener('change', () => save({ proxyMode: r.value })));
 $('proxyUrl').addEventListener('change', () => save({ proxyUrl: $('proxyUrl').value }));
 
-const LOGIN_HINT = { netease: '会员歌曲与无损音质', qq: '会员歌曲与 320k / 无损', kugou: '会员歌曲', kuwo: '会员歌曲', migu: '收费歌曲与高音质', bilibili: '解锁高码率与大会员画质', youtube: '受限视频、确认非机器人（从浏览器导入登录）', x: '敏感内容、受保护账号', tiktok: '受限视频', douyin: '减少验证弹窗', kuaishou: '减少滑块验证', xiaohongshu: '网页版需要登录才能解析' };
+const LOGIN_HINT = { netease: '会员歌曲与无损音质', qq: '会员歌曲与 320k / 无损', kugou: '会员歌曲', kuwo: '会员歌曲', migu: '收费歌曲与高音质', bilibili: '解锁高码率与大会员画质', youtube: '受限视频、确认非机器人', x: '敏感内容、受保护账号', tiktok: '受限视频', douyin: '减少验证弹窗', kuaishou: '减少滑块验证', xiaohongshu: '网页版需要登录才能解析' };
 async function refreshLogins() {
   const state = await api.loginStatus();
   const loginRow = (p) => `<li class="${state[p.id] ? 'on' : ''}">${mark(p.id)}
@@ -994,35 +994,45 @@ async function refreshLogins() {
   $('logins').innerHTML = '<li class="login-group">视频平台</li>' + platforms.map(loginRow).join('')
     + '<li class="login-group">音乐平台</li>' + musicPlatforms.map(loginRow).join('');
 }
-// Google 不允许在内嵌窗口登录，改为从用户自己的浏览器导入登录信息
+// Google 不允许在内嵌窗口登录：直接打开电脑上的浏览器登录，其余导入方式收在下面备用
 function showYoutubeLogin() {
   const mask = document.createElement('div');
   mask.className = 'modal-mask';
   mask.innerHTML = `<section class="modal yt-login" role="dialog" aria-modal="true" aria-label="登录 YouTube">
     <header><h3>登录 YouTube</h3><button class="secondary" type="button" data-close>关闭</button></header>
-    <p>Google 不允许在软件内的窗口登录。请先在自己的浏览器里登录 YouTube，再把登录信息导入到这里，信息只保存在本机。</p>
-    <div class="yt-way"><div><b>用 Firefox（推荐）</b><span>在 Firefox 里登录 YouTube，然后点「导入」。</span></div><button class="secondary solid" type="button" data-import="firefox">导入</button></div>
-    <div class="yt-way"><div><b>用 Chrome、Edge 等浏览器</b><span>登录后用可信的扩展把 youtube.com 的 Cookie 导出为 cookies.txt（Netscape 格式），再选择该文件。文件等同于登录凭证，导入后请删除。</span></div><button class="secondary" type="button" data-import="file">选择文件</button></div>
-    <p class="status" role="status" aria-live="polite"></p></section>`;
+    <p>已为你打开浏览器窗口，在里面登录即可。登录成功后窗口会自动关闭；如果没有自动关闭，请手动关掉它。</p>
+    <p class="status" role="status" aria-live="polite"></p>
+    <button class="secondary solid" type="button" data-import="browser" hidden>重新打开登录窗口</button>
+    <details><summary>其他登录方式</summary>
+      <div class="yt-way"><div><b>从 Firefox 导入</b><span>先在 Firefox 里登录 YouTube，再点「导入」。</span></div><button class="secondary" type="button" data-import="firefox">导入</button></div>
+      <div class="yt-way"><div><b>导入 cookies.txt</b><span>选择用浏览器扩展导出的文件（Netscape 格式）。文件等同于登录凭证，导入后请删除。</span></div><button class="secondary" type="button" data-import="file">选择文件</button></div>
+    </details></section>`;
   const state = mask.querySelector('.status');
+  const retry = mask.querySelector('[data-import="browser"]');
   const close = () => { mask.remove(); document.removeEventListener('keydown', onKey); };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
-  mask.addEventListener('click', async (e) => {
+  async function run(source) {
+    const browser = source === 'browser';
+    if (browser) retry.hidden = true;
+    else mask.querySelectorAll('details button').forEach((b) => { b.disabled = true; });
+    state.className = 'status'; state.textContent = browser ? '正在等待登录…（窗口关闭后可能还需要半分钟读取登录信息）' : '正在导入…';
+    try {
+      const result = await api.importYoutubeLogin(source);
+      // 关掉弹窗后登录仍会继续，所以完成提示放在页面上
+      if (result) { close(); toast('YouTube 已登录。'); refreshLogins(); } else state.textContent = '';
+    } catch (error) {
+      state.className = 'status error'; state.textContent = clean(error.message);
+      if (browser) { retry.hidden = false; if (!mask.isConnected) toast(clean(error.message)); }
+    } finally { mask.querySelectorAll('details button').forEach((b) => { b.disabled = false; }); }
+  }
+  mask.addEventListener('click', (e) => {
     if (e.target === mask || e.target.closest('[data-close]')) { close(); return; }
     const button = e.target.closest('[data-import]');
-    if (!button) return;
-    const buttons = mask.querySelectorAll('[data-import]');
-    buttons.forEach((b) => { b.disabled = true; });
-    state.className = 'status'; state.textContent = '正在导入…';
-    try {
-      const result = await api.importYoutubeLogin(button.dataset.import);
-      state.textContent = '';
-      if (result) { close(); toast('YouTube 登录信息已导入。'); refreshLogins(); }
-    } catch (error) { state.className = 'status error'; state.textContent = clean(error.message); }
-    finally { buttons.forEach((b) => { b.disabled = false; }); }
+    if (button) run(button.dataset.import);
   });
   document.addEventListener('keydown', onKey);
   document.body.append(mask);
+  run('browser');
 }
 $('logins').addEventListener('click', async (e) => {
   const b = e.target.closest('button');

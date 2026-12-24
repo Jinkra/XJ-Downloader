@@ -443,3 +443,6 @@ select:focus, .text:focus { border-color: var(--accent-2); box-shadow: 0 0 0 3px
 .yt-way div { flex: 1; }
 .yt-way b { display: block; color: var(--navy); }
 .yt-way span { font-size: 12.5px; }
+.yt-login details { margin-top: 14px; }
+.yt-login summary { cursor: pointer; color: var(--accent); font-size: 12.5px; }
+.yt-login summary + .yt-way { margin-top: 10px; }
