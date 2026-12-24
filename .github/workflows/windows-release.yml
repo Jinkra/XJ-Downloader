@@ -44,11 +44,13 @@ jobs:
           if ($env:RELEASE_TAG -ne "v$version") { throw '版本标签与 package.json 不一致。' }
       - name: 获取 FFmpeg（BtbN 构建，校验 SHA-256）
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $base = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest'
-          $zip = 'ffmpeg-master-latest-win64-gpl.zip'
-          Invoke-WebRequest "$base/$zip" -OutFile $zip
-          Invoke-WebRequest "$base/checksums.sha256" -OutFile checksums.sha256
+          # 不依赖固定的 latest 标签（上游可能没有），取最新一次发布里的 master 构建
+          gh release download -R BtbN/FFmpeg-Builds -p 'ffmpeg-*-win64-gpl.zip' -p checksums.sha256
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg 下载失败。' }
+          $zip = (Get-ChildItem -Filter 'ffmpeg-*-win64-gpl.zip' | Select-Object -First 1).Name
           $expected = (Select-String -Path checksums.sha256 -Pattern ([regex]::Escape($zip))).Line.Split(' ')[0]
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $expected.ToLower()) { throw 'FFmpeg 校验失败。' }
           Expand-Archive $zip -DestinationPath ffmpeg
