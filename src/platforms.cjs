@@ -82,4 +82,13 @@ async function clearLogin(id) {
   }
 }
 
-module.exports = { PLATFORMS, MUSIC_PLATFORMS, SITE_PARTITION, siteSession, extractUrl, platformOf, cookieFile, loginStatus, clearLogin };
+// 用导入的 Cookie 整体替换该平台现有的登录信息，避免新旧混用
+async function replaceLogin(id, cookies) {
+  await clearLogin(id);
+  const jar = siteSession().cookies;
+  const results = await Promise.allSettled(cookies.map((cookie) => jar.set(cookie)));
+  await jar.flushStore();
+  if (!results.some((r) => r.status === 'fulfilled')) throw new Error('登录信息保存失败，请重试。');
+}
+
+module.exports = { PLATFORMS, MUSIC_PLATFORMS, SITE_PARTITION, siteSession, extractUrl, platformOf, cookieFile, loginStatus, clearLogin, replaceLogin };

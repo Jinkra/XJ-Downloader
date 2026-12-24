@@ -6,7 +6,7 @@ const { randomUUID } = require('node:crypto');
 
 const { activate, activationState, loadActivation } = require('./activation.cjs');
 const { loadSettings, getSettings, saveSettings } = require('./settings.cjs');
-const { PLATFORMS, MUSIC_PLATFORMS, extractUrl, platformOf, loginStatus, clearLogin, SITE_PARTITION } = require('./platforms.cjs');
+const { PLATFORMS, MUSIC_PLATFORMS, extractUrl, platformOf, loginStatus, clearLogin, replaceLogin, SITE_PARTITION } = require('./platforms.cjs');
 const ytdlp = require('./ytdlp.cjs');
 const native = require('./downloader.cjs');
 const tools = require('./tools.cjs');
@@ -20,6 +20,7 @@ const music = require('./music.cjs');
 const musicEngine = require('./music-engine.cjs');
 const { searchVideos } = require('./video-search.cjs');
 const clip = require('./clip.cjs');
+const cookieImport = require('./cookie-import.cjs');
 
 clip.registerScheme(); // 自定义协议必须在 app ready 之前登记
 const sites = { douyin: require('./sites/douyin.cjs'), kuaishou: require('./sites/kuaishou.cjs'), xiaohongshu: require('./sites/xiaohongshu.cjs') };
@@ -598,6 +599,19 @@ function registerIpc() {
     const platform = [...PLATFORMS, ...MUSIC_PLATFORMS].find((p) => p.id === id);
     if (!platform) throw new Error('未知平台。');
     await openLogin(platform);
+    return loginStatus();
+  });
+  // YouTube 不能在内嵌窗口登录，从用户自己的浏览器导入；取消选择文件时返回 null
+  handle('login:importYoutube', async (source) => {
+    let text;
+    if (source === 'firefox') text = await cookieImport.readFirefox(await tools.ensureYtdlp());
+    else {
+      const result = await dialog.showOpenDialog(main, { title: '选择从浏览器导出的 cookies.txt', defaultPath: app.getPath('downloads'), properties: ['openFile'],
+        filters: [{ name: 'cookies.txt', extensions: ['txt'] }] });
+      if (result.canceled || !result.filePaths[0]) return null;
+      text = await cookieImport.readCookiesFile(result.filePaths[0]);
+    }
+    await replaceLogin('youtube', cookieImport.youtubeCookies(text));
     return loginStatus();
   });
   handle('login:clear', async (id) => { await clearLogin(id); return loginStatus(); });

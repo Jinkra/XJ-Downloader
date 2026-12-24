@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('xj', {
   chooseDir: call('settings:chooseDir'),
   loginStatus: call('login:status'),
   login: call('login:open'),
+  importYoutubeLogin: call('login:importYoutube'),
   logout: call('login:clear'),
   engineInfo: call('engine:info'),
   updateEngine: call('engine:update'),
