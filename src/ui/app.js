@@ -995,45 +995,77 @@ async function refreshLogins() {
     + '<li class="login-group">音乐平台</li>' + musicPlatforms.map(loginRow).join('');
 }
 // Google 不允许在内嵌窗口登录：直接打开电脑上的浏览器登录，其余导入方式收在下面备用
-function showYoutubeLogin() {
+let ytLogin = null; // 已打开的登录弹窗
+// fromParse：解析时自动触发的登录，由解析流程负责打开浏览器和报告结果
+function showYoutubeLogin({ fromParse = false } = {}) {
+  if (ytLogin) return;
   const mask = document.createElement('div');
   mask.className = 'modal-mask';
   mask.innerHTML = `<section class="modal yt-login" role="dialog" aria-modal="true" aria-label="登录 YouTube">
-    <header><h3>登录 YouTube</h3><button class="secondary" type="button" data-close>关闭</button></header>
-    <p>已为你打开浏览器窗口，在里面登录即可。登录成功后窗口会自动关闭；如果没有自动关闭，请手动关掉它。</p>
+    <header><h3>登录 YouTube</h3><button class="secondary" type="button" data-close>取消</button></header>
+    <p>请在打开的浏览器窗口里登录，完成后窗口会自动关闭。如果已经登录但窗口没有关闭，或浏览器显示报错页面，请点「我已登录，继续」；仍不行就在下面换个浏览器。</p>
     <p class="status" role="status" aria-live="polite"></p>
-    <button class="secondary solid" type="button" data-import="browser" hidden>重新打开登录窗口</button>
+    <button class="secondary solid" type="button" data-finish hidden>我已登录，继续</button>
+    <button class="secondary solid" type="button" data-act="retry" hidden>重新打开登录窗口</button>
     <details><summary>其他登录方式</summary>
+      <div class="yt-way" data-browsers hidden><div><b>换个浏览器登录</b><span>会关掉当前的登录窗口，用选中的浏览器重新打开。</span></div></div>
       <div class="yt-way"><div><b>从 Firefox 导入</b><span>先在 Firefox 里登录 YouTube，再点「导入」。</span></div><button class="secondary" type="button" data-import="firefox">导入</button></div>
-      <div class="yt-way"><div><b>导入 cookies.txt</b><span>选择用浏览器扩展导出的文件（Netscape 格式）。文件等同于登录凭证，导入后请删除。</span></div><button class="secondary" type="button" data-import="file">选择文件</button></div>
+      <div class="yt-way"><div><b>导入 Cookie 文件</b><span>txt、json、csv、har、sqlite 等都可以，格式自动识别。文件等同于登录凭证，导入后请删除。</span></div><button class="secondary" type="button" data-import="file">选择文件</button></div>
+      <div class="yt-way"><div><b>粘贴 Cookie</b><span>扩展导出的内容、请求头或「复制为 cURL」都能识别。</span><textarea rows="3" spellcheck="false" aria-label="粘贴 Cookie 内容"></textarea></div><button class="secondary" type="button" data-import="paste">识别并导入</button></div>
     </details></section>`;
   const state = mask.querySelector('.status');
-  const retry = mask.querySelector('[data-import="browser"]');
-  const close = () => { mask.remove(); document.removeEventListener('keydown', onKey); };
+  const retry = mask.querySelector('[data-act="retry"]');
+  const finish = mask.querySelector('[data-finish]');
+  const setState = (text, error = false) => { state.className = 'status' + (error ? ' error' : ''); state.textContent = text; };
+  const remove = () => { mask.remove(); document.removeEventListener('keydown', onKey); ytLogin = null; };
+  // 关闭弹窗就放弃等待中的浏览器登录，不留下看不见的等待
+  const close = () => { remove(); api.youtubeLoginAction('cancel').catch(() => {}); };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const act = (action) => api.youtubeLoginAction(action).catch((error) => setState(clean(error.message), true));
+  function phase(name, message) {
+    finish.hidden = name !== 'waiting';
+    retry.hidden = name !== 'failed';
+    if (name === 'waiting') setState('正在等待登录…');
+    if (name === 'reading') setState('正在读取登录信息，最多需要半分钟…');
+    if (name === 'failed') { setState(clean(message) + '也可以在下面换一种方式。', true); mask.querySelector('details').open = true; }
+    if (name === 'end' && fromParse) remove();
+  }
   async function run(source) {
     const browser = source === 'browser';
-    if (browser) retry.hidden = true;
-    else mask.querySelectorAll('details button').forEach((b) => { b.disabled = true; });
-    state.className = 'status'; state.textContent = browser ? '正在等待登录…（窗口关闭后可能还需要半分钟读取登录信息）' : '正在导入…';
+    const pasted = source === 'paste' ? mask.querySelector('textarea').value.trim() : '';
+    if (source === 'paste' && !pasted) { setState('请先粘贴内容。', true); return; }
+    if (browser) setState('正在打开浏览器…');
+    else { mask.querySelectorAll('details button').forEach((b) => { b.disabled = true; }); setState('正在导入…'); }
     try {
-      const result = await api.importYoutubeLogin(source);
-      // 关掉弹窗后登录仍会继续，所以完成提示放在页面上
-      if (result) { close(); toast('YouTube 已登录。'); refreshLogins(); } else state.textContent = '';
+      const result = await api.importYoutubeLogin(source, pasted);
+      if (result) { if (mask.isConnected) close(); toast('YouTube 已登录。'); refreshLogins(); } else setState('');
     } catch (error) {
-      state.className = 'status error'; state.textContent = clean(error.message);
-      if (browser) { retry.hidden = false; if (!mask.isConnected) toast(clean(error.message)); }
+      setState(clean(error.message), true);
     } finally { mask.querySelectorAll('details button').forEach((b) => { b.disabled = false; }); }
   }
   mask.addEventListener('click', (e) => {
-    if (e.target === mask || e.target.closest('[data-close]')) { close(); return; }
+    if (e.target.closest('[data-close]')) { close(); return; }
+    if (e.target.closest('[data-finish]')) { act('finish'); return; }
+    const choice = e.target.closest('[data-act]');
+    if (choice) { finish.hidden = retry.hidden = true; setState('正在打开浏览器…'); act(choice.dataset.act); return; }
     const button = e.target.closest('[data-import]');
     if (button) run(button.dataset.import);
   });
   document.addEventListener('keydown', onKey);
   document.body.append(mask);
-  run('browser');
+  ytLogin = { phase };
+  api.youtubeBrowsers().then((list) => {
+    const row = mask.querySelector('[data-browsers]');
+    row.insertAdjacentHTML('beforeend', list.map((b) => `<button class="secondary" type="button" data-act="use:${b.id}">${esc(b.name)}</button>`).join(''));
+    row.hidden = !list.length;
+  }).catch(() => {});
+  if (!fromParse) run('browser');
 }
+api.onYoutubeLogin(({ phase: name, message }) => {
+  if ((name === 'waiting' || name === 'failed') && !ytLogin) showYoutubeLogin({ fromParse: true });
+  ytLogin?.phase(name, message);
+  if (name === 'end') refreshLogins();
+});
 $('logins').addEventListener('click', async (e) => {
   const b = e.target.closest('button');
   if (!b) return;

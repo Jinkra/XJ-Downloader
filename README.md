@@ -120,7 +120,7 @@
 - **剪贴板自动识别**（默认关闭）：开启后，切回软件时若剪贴板中有受支持平台的视频或音乐链接，右下角会提示是否解析；点「解析」自动跳到对应页面开始解析。同一链接只提示一次。
 - **保存位置**：视频和音乐分别设置，音乐默认保存在视频目录下的「音乐」文件夹。
 - **账号登录**：在内置浏览器中登录各平台，Cookie 只保存在本机，用于解析更高画质、会员歌曲和受限内容。
-- **YouTube 登录**：Google 禁止在内嵌窗口登录，因此点「登录」会打开电脑上的浏览器（支持 Edge、Chrome、Tabbit，优先用系统默认的），登录成功后窗口自动关闭并完成登录。它使用软件单独的浏览器资料，不接触你平时的书签、密码和其他登录；退出登录时一并删除。备用方式：从 Firefox 导入，或选择 cookies.txt。软件只保留 youtube.com 和 google.com 的 Cookie。
+- **YouTube 登录**：Google 禁止在内嵌窗口登录，因此点「登录」会打开电脑上的浏览器（支持 Edge、Chrome、Tabbit，优先用系统默认的），登录成功后窗口自动关闭并完成登录；窗口没有自动关闭或浏览器报错时，可在软件里点「我已登录，继续」，也可以换个浏览器或随时取消。登录信息过期时会先在后台自动刷新；如果登录后仍被 YouTube 拦截，通常是代理节点的问题，请切换节点。它使用软件单独的浏览器资料，不接触你平时的书签、密码和其他登录；退出登录时一并删除。备用方式：从 Firefox 导入、选择 Cookie 文件或直接粘贴，格式自动识别（cookies.txt、各种扩展和自动化工具导出的 JSON、CSV、HAR、请求头、cURL、Firefox 的 cookies.sqlite 等）。软件只保留 youtube.com 和 google.com 的 Cookie。
 
 ## 后台下载与续传
 
@@ -193,7 +193,8 @@ npm run dist                             # 生成 release/XJ-Downloader-Setup-<�
 | `src/music.cjs`、`src/music-engine.cjs` | 音乐搜索、链接解析、换源与下载；调用 `engines/music` 音乐引擎 |
 | `src/platforms.cjs` | 平台识别、内置登录、Cookie 导出 |
 | `src/browser-login.cjs` | 打开 Edge / Chrome / Tabbit 登录 YouTube，并读取登录信息 |
-| `src/cookie-import.cjs` | 筛选 YouTube 登录 Cookie，从 Firefox 或 cookies.txt 导入（备用） |
+| `src/cookie-import.cjs` | 筛选 YouTube 登录 Cookie，从 Firefox、文件或粘贴内容导入（备用） |
+| `src/cookie-parse.cjs` | 自动识别各种格式的 Cookie 内容 |
 | `src/app-update.cjs`、`src/engine-update.cjs`、`src/update-*.cjs` | 软件与引擎更新、线路测速、签名校验 |
 | `src/ui/` | 界面（`index.html`、`app.js`、`app.css`）与品牌素材 |
 

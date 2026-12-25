@@ -1,58 +1,60 @@
 // YouTube 登录信息的筛选与备用导入。首选方式是 browser-login.cjs 打开真正的浏览器登录；
-// 这里负责筛选 Cookie，并提供从 Firefox 或 cookies.txt 导入的备用方式。
-// Chrome / Edge 在 Windows 上对 Cookie 做了应用绑定加密，其他程序读不了，只能用 cookies.txt。
+// 这里负责筛选 Cookie，并提供从 Firefox、文件或粘贴内容导入的备用方式。
+// Chrome / Edge 在 Windows 上对 Cookie 做了应用绑定加密，其他程序读不了，只能用扩展导出。
 const { spawn } = require('node:child_process');
 const { mkdtemp, readFile, rm, stat } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
-
-const inDomain = (host, domains) => domains.some((d) => host === d || host.endsWith('.' + d));
-
-// 解析 Netscape cookies.txt，只保留指定域名下未过期的 Cookie，其他网站的内容直接丢弃
-function parseCookiesTxt(text, domains, now = Date.now() / 1000) {
-  const cookies = [];
-  for (const raw of String(text).replace(/^\uFEFF/, '').split(/\r?\n/)) {
-    const httpOnly = raw.startsWith('#HttpOnly_');
-    const line = httpOnly ? raw.slice(10) : raw;
-    if (!line.trim() || line.startsWith('#')) continue;
-    const fields = line.split('\t');
-    if (fields.length < 7) continue;
-    const [domain, subdomains, cookiePath, secure, expiry, name] = fields;
-    const host = domain.replace(/^\./, '').toLowerCase();
-    if (!name || !inDomain(host, domains)) continue;
-    const expires = Number(expiry) || 0;
-    if (expires && expires <= now) continue;
-    const isSecure = secure.toUpperCase() === 'TRUE';
-    cookies.push({
-      url: `http${isSecure ? 's' : ''}://${host}${cookiePath || '/'}`, name, value: fields.slice(6).join('\t'), path: cookiePath || '/', secure: isSecure, httpOnly,
-      // __Host- 开头的 Cookie 不允许带 domain
-      ...(subdomains.toUpperCase() === 'TRUE' && !name.startsWith('__Host-') ? { domain: '.' + host } : {}),
-      ...(expires ? { expirationDate: expires } : {}),
-    });
-  }
-  return cookies;
-}
+const { make, parseCookies } = require('./cookie-parse.cjs');
 
 const YOUTUBE_DOMAINS = ['youtube.com', 'google.com'];
-// 浏览器调试接口返回的 Cookie 转成 Electron 的格式，同样只保留指定域名
-const fromBrowser = (cookies, domains) => cookies.filter((c) => inDomain(c.domain.replace(/^\./, '').toLowerCase(), domains)).map((c) => ({
-  url: `http${c.secure ? 's' : ''}://${c.domain.replace(/^\./, '')}${c.path}`, name: c.name, value: c.value, path: c.path, secure: c.secure, httpOnly: c.httpOnly,
-  ...(c.domain.startsWith('.') ? { domain: c.domain } : {}),
-  ...(c.session ? {} : { expirationDate: c.expires }),
-}));
+const YEAR = 365 * 24 * 3600;
+const inDomain = (host, domains) => domains.some((d) => host === d || host.endsWith('.' + d));
 
-// source 是 cookies.txt 的文本，或浏览器返回的 Cookie 数组
-function youtubeCookies(source) {
-  const cookies = Array.isArray(source) ? fromBrowser(source, YOUTUBE_DOMAINS) : parseCookiesTxt(source, YOUTUBE_DOMAINS);
-  if (!cookies.some((c) => c.name === 'SAPISID' && new URL(c.url).hostname.endsWith('youtube.com'))) {
-    throw new Error('没有找到 YouTube 的登录信息。请在浏览器里完成登录后再重试。');
+// 转成 Electron 的格式：只保留 YouTube / Google 未过期的 Cookie，其他网站的内容直接丢弃，重复的以最后一个为准
+function toElectron(cookies, now = Date.now() / 1000) {
+  const kept = new Map();
+  for (const c of cookies) {
+    if (!inDomain(c.host, YOUTUBE_DOMAINS) || (c.expires && c.expires <= now)) continue;
+    // 请求头之类的来源不带有效期：按一年保存，否则重启软件就丢了
+    const expires = c.expires === undefined ? now + YEAR : c.expires;
+    // __Host- 开头的 Cookie 不允许带 domain
+    const wide = c.wide && !c.name.startsWith('__Host-');
+    kept.set([wide, c.host, c.path, c.name].join('|'), {
+      url: `http${c.secure ? 's' : ''}://${c.host}${c.path}`, name: c.name, value: c.value, path: c.path, secure: c.secure, httpOnly: c.httpOnly,
+      ...(wide ? { domain: '.' + c.host } : {}), ...(expires ? { expirationDate: expires } : {}),
+    });
   }
-  return cookies;
+  return [...kept.values()];
+}
+
+// 筛选并确认确实能用：yt-dlp 要求 youtube.com 同时有 SAPISID 和 LOGIN_INFO 才算登录
+function check(cookies) {
+  const result = toElectron(cookies);
+  const find = (name, site = 'youtube.com') => result.find((c) => c.name === name && inDomain(new URL(c.url).hostname, [site]));
+  // 有的浏览器只留下 __Secure-3PAPISID，它和 SAPISID 的值相同
+  const backup = !find('SAPISID') && find('__Secure-3PAPISID');
+  if (backup) result.push({ ...backup, name: 'SAPISID', httpOnly: false });
+  if (find('SAPISID') && find('LOGIN_INFO')) return result;
+  if (find('SAPISID')) throw new Error('登录信息不完整，缺少 LOGIN_INFO。如果是从控制台用 document.cookie 复制的，请改用浏览器扩展导出，或复制请求头里的 Cookie。');
+  if (find('SAPISID', 'google.com')) throw new Error('只找到 Google 的登录信息，没有 YouTube 的。请打开 youtube.com 确认已登录，再从那个页面导出。');
+  if (!result.length && cookies.some((c) => inDomain(c.host, YOUTUBE_DOMAINS))) throw new Error('里面的登录信息已经过期，请重新登录后再导出。');
+  throw new Error('没有找到 YouTube 的登录信息。请先登录 YouTube 再重试。');
+}
+
+// 软件打开的浏览器返回的 Cookie 数组
+const youtubeCookies = (list) => check(list.map((c) => make({ ...c, hostOnly: !c.domain.startsWith('.'), expires: c.session ? 0 : c.expires })).filter(Boolean));
+
+// 用户导入的内容：文件（Buffer）或粘贴的文字，格式自动识别
+async function importCookies(source) {
+  const cookies = await parseCookies(source, '.youtube.com');
+  if (!cookies.length) throw new Error('没有识别出 Cookie。请确认内容来自浏览器扩展导出、开发者工具复制的请求，或 Firefox 的 cookies.sqlite。');
+  return check(cookies);
 }
 
 async function readCookiesFile(file) {
-  if ((await stat(file)).size > 10 * 1024 * 1024) throw new Error('文件过大，请选择浏览器导出的 cookies.txt。');
-  return readFile(file, 'utf8');
+  if ((await stat(file)).size > 50 * 1024 * 1024) throw new Error('文件过大，请确认选的是 Cookie 文件。');
+  return readFile(file);
 }
 
 // 借用 yt-dlp 读取 Firefox。它会导出所有网站的 Cookie，所以只写进临时目录，读完立即删除。
@@ -70,13 +72,13 @@ async function readFirefox(exe, profile = '') {
       child.on('error', reject);
       child.on('close', () => resolve(output));
     });
-    if (/could not find firefox/i.test(stderr)) throw new Error('这台电脑上没有找到 Firefox。请安装并登录 YouTube 后重试，或改用 cookies.txt 导入。');
+    if (/could not find firefox/i.test(stderr)) throw new Error('这台电脑上没有找到 Firefox。请安装并登录 YouTube 后重试，或改用文件导入。');
     const text = await readFile(file, 'utf8').catch(() => '');
-    if (!text) throw new Error('读取 Firefox 失败，请关闭 Firefox 后重试，或改用 cookies.txt 导入。');
+    if (!text) throw new Error('读取 Firefox 失败，请关闭 Firefox 后重试，或改用文件导入。');
     return text;
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
   }
 }
 
-module.exports = { parseCookiesTxt, youtubeCookies, readCookiesFile, readFirefox };
+module.exports = { youtubeCookies, importCookies, readCookiesFile, readFirefox };

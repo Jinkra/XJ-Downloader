@@ -55,7 +55,7 @@ function friendlyError(stderr) {
     [/Unsupported URL/i, '暂不支持这个链接，请确认是视频详情页或分享链接。'],
     // 平台改版后旧引擎常见的报错：提取失败、签名解析失败、提示升级 yt-dlp
     [/Unable to extract|Signature extraction failed|nsig|n challenge|Unable to decode|player response|please report this issue|Confirm you are on the latest version|yt-dlp -U|KeyError|Traceback/i, '解析引擎可能需要更新：平台改版后旧版引擎无法解析。'],
-    [/Sign in to confirm|confirm you.re not a bot/i, 'YouTube 要求验证身份：请在设置 → 账号登录中登录 YouTube 后重试。'],
+    [/Sign in to confirm|confirm you.re not a bot/i, 'YouTube 要求验证身份：请在账号登录中登录 YouTube 后重试，或切换代理节点。'],
     [/Private video|members-only|This video is private/i, '这是私密或会员专属视频，请先登录有权限的账号。'],
     [/geo.?restrict|not available in your country|地区/i, '该视频有地区限制，请切换代理节点后重试。'],
     [/timed out|getaddrinfo|Connection refused|Unable to download webpage|WinError 10060|Failed to resolve|Connection aborted|SSL/i, '无法连接到该平台。海外平台（YouTube / X / TikTok）需要可用代理，请在设置里检查网络代理。'],

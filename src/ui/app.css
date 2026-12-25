@@ -435,7 +435,7 @@ select:focus, .text:focus { border-color: var(--accent-2); box-shadow: 0 0 0 3px
 .clip-progress i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .2s; }
 .song .acts [data-preview].playing { border-color: #3b82f6; color: #1d5fd1; background: #e3efff; }
 /* ---------- YouTube 登录导入 ---------- */
-.yt-login { width: min(560px, 92vw); padding: 18px 20px; text-align: left; font-size: 13px; line-height: 1.7; color: var(--ink-2); }
+.yt-login { width: min(560px, 92vw); max-height: 92vh; overflow-y: auto; padding: 18px 20px; text-align: left; font-size: 13px; line-height: 1.7; color: var(--ink-2); }
 .yt-login header { display: flex; align-items: center; justify-content: space-between; }
 .yt-login h3 { margin: 0; }
 .yt-login p { margin: 10px 0; }
@@ -443,6 +443,8 @@ select:focus, .text:focus { border-color: var(--accent-2); box-shadow: 0 0 0 3px
 .yt-way div { flex: 1; }
 .yt-way b { display: block; color: var(--navy); }
 .yt-way span { font-size: 12.5px; }
+.yt-way textarea { display: block; width: 100%; margin-top: 8px; padding: 8px 10px; border: 1.5px solid var(--line-2); border-radius: 10px; background: #fbfdfe; outline: 0; resize: vertical; font: 12px/1.6 Consolas, monospace; color: var(--ink); }
+.yt-way textarea:focus { border-color: var(--accent-2); }
 .yt-login details { margin-top: 14px; }
 .yt-login summary { cursor: pointer; color: var(--accent); font-size: 12.5px; }
 .yt-login summary + .yt-way { margin-top: 10px; }

@@ -60,7 +60,7 @@ async function cookieFile(platform) {
 
 async function loginStatus() {
   const all = await siteSession().cookies.get({});
-  const marks = { bilibili: 'SESSDATA', youtube: 'SAPISID', x: 'auth_token', tiktok: 'sessionid', douyin: 'sessionid', kuaishou: 'userId', xiaohongshu: 'web_session' };
+  const marks = { bilibili: 'SESSDATA', youtube: 'LOGIN_INFO', x: 'auth_token', tiktok: 'sessionid', douyin: 'sessionid', kuaishou: 'userId', xiaohongshu: 'web_session' };
   const result = {};
   for (const p of [...PLATFORMS, ...MUSIC_PLATFORMS]) {
     const mark = p.mark || marks[p.id];

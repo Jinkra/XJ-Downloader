@@ -395,13 +395,20 @@ async function parseLink(text) {
   else {
     try { info = await ytdlp.parse(url, platform); }
     catch (error) {
+      if (!platform.login || !/Sign in to confirm|not a bot|login required|requires authentication|需要登录|请先登录/i.test(error.message)) throw error;
       const signedIn = (await loginStatus())[platform.id];
-      if (!platform.login || signedIn || !/Sign in to confirm|not a bot|login required|requires authentication|需要登录|请先登录/i.test(error.message)) throw error;
-      onChallenge(platform.id === 'youtube' ? 'YouTube 要求登录后才能解析：请在打开的浏览器中登录，成功后窗口会自动关闭并继续解析（可能需要等半分钟）'
-        : `${platform.name} 要求登录后才能解析：请在弹出的窗口中登录，登录完成后关闭窗口即可自动继续`);
-      await openLogin(platform);
-      if (!(await loginStatus())[platform.id]) throw new Error(`没有检测到 ${platform.name} 登录，已取消解析。`);
-      info = await ytdlp.parse(url, platform);
+      if (signedIn && platform.id !== 'youtube') throw error;
+      if (signedIn) onChallenge('YouTube 登录信息可能已过期，正在自动刷新…');
+      if (signedIn && await refreshYoutubeLogin()) {
+        info = await ytdlp.parse(url, platform).catch((e) => { throw /not a bot/i.test(e.message) ? new Error('已登录并刷新过登录信息，但 YouTube 仍然拦截当前网络。请切换代理节点后重试。') : e; });
+      } else {
+        onChallenge(platform.id === 'youtube' ? 'YouTube 要求登录后才能解析：请在打开的浏览器中登录，完成后会自动继续解析'
+          : `${platform.name} 要求登录后才能解析：请在弹出的窗口中登录，登录完成后关闭窗口即可自动继续`);
+        const loginError = await openLogin(platform).then(() => null, (e) => e);
+        // 等待期间也可能改用导入登录好了，所以先看结果
+        if (!(await loginStatus())[platform.id]) throw loginError || new Error(`没有检测到 ${platform.name} 登录，已取消解析。`);
+        info = await ytdlp.parse(url, platform);
+      }
     }
   }
   const HINTS = { bilibili: '登录 B 站后可下载 1080P 高码率，大会员账号可下载 4K / HDR / 杜比视界。', youtube: '登录 YouTube 后可减少「确认不是机器人」的拦截。' };
@@ -604,24 +611,28 @@ function registerIpc() {
     return loginStatus();
   });
   // YouTube 登录：打开真正的浏览器，或从用户的浏览器导入；取消选择文件时返回 null
-  handle('login:importYoutube', async (source) => {
+  handle('login:importYoutube', async (source, pasted) => {
     if (source === 'browser') {
       await openLogin(PLATFORMS.find((p) => p.id === 'youtube'));
       return loginStatus();
     }
-    let text;
-    if (source === 'firefox') text = await cookieImport.readFirefox(await tools.ensureYtdlp());
+    let content;
+    if (source === 'firefox') content = await cookieImport.readFirefox(await tools.ensureYtdlp());
+    else if (source === 'paste') content = String(pasted || '').slice(0, 10 * 1024 * 1024);
     else {
-      const result = await dialog.showOpenDialog(main, { title: '选择从浏览器导出的 cookies.txt', defaultPath: app.getPath('downloads'), properties: ['openFile'],
-        filters: [{ name: 'cookies.txt', extensions: ['txt'] }] });
+      const result = await dialog.showOpenDialog(main, { title: '选择 Cookie 文件（格式自动识别）', defaultPath: app.getPath('downloads'), properties: ['openFile'],
+        filters: [{ name: '所有文件', extensions: ['*'] }, { name: '常见 Cookie 文件', extensions: ['txt', 'json', 'csv', 'har', 'sqlite'] }] });
       if (result.canceled || !result.filePaths[0]) return null;
-      text = await cookieImport.readCookiesFile(result.filePaths[0]);
+      content = await cookieImport.readCookiesFile(result.filePaths[0]);
     }
-    await replaceLogin('youtube', cookieImport.youtubeCookies(text));
+    await replaceLogin('youtube', await cookieImport.importCookies(content));
     return loginStatus();
   });
+  handle('login:youtubeAction', async (action) => { if (/^(finish|retry|cancel|use:\w+)$/.test(action)) await youtubeLogin?.(action); });
+  handle('login:youtubeBrowsers', async () => (await browserLogin.installed()).map(({ id, name }) => ({ id, name })));
   handle('login:clear', async (id) => {
     await clearLogin(id);
+    if (id === 'youtube') youtubeRefreshedAt = 0;
     if (id === 'youtube') await browserLogin.clear(browserLoginDir()).catch(() => { throw new Error('软件内已退出，但登录窗口还开着，浏览器里的登录没有清除。请关闭窗口，重新登录后再退出。'); });
     return loginStatus();
   });
@@ -685,8 +696,52 @@ function openVideoPreview(url) {
 
 // Google 不允许在内嵌窗口登录，YouTube 的所有登录入口都改为打开电脑上真正的浏览器
 const browserLoginDir = () => path.join(app.getPath('userData'), 'browser-login');
+let youtubeLogin = null; // 正在进行的登录，接收界面操作：finish（已登录，继续）、retry、use:浏览器、cancel
 async function loginYoutube() {
-  await replaceLogin('youtube', cookieImport.youtubeCookies(await browserLogin.loginYoutube(browserLoginDir(), getSettings())));
+  let browserId, controls = null, wanted = '', wake = null;
+  youtubeLogin = (action) => {
+    if (action === 'finish') return controls?.finish();
+    wanted = action;
+    wake?.();
+    return controls?.cancel();
+  };
+  try {
+    for (;;) {
+      try {
+        const cookies = cookieImport.youtubeCookies(await browserLogin.loginYoutube(browserLoginDir(), getSettings(), {
+          browserId,
+          onOpen: (c) => { controls = c; if (wanted) c.cancel(); else send('login:youtube', { phase: 'waiting' }); },
+          onClosing: () => send('login:youtube', { phase: 'reading' }),
+        }));
+        if (wanted !== 'cancel') { await replaceLogin('youtube', cookies); return; }
+      } catch (error) {
+        controls = null;
+        // 失败后不结束，留在弹窗里让用户重试或换一种方式
+        if (!wanted) {
+          send('login:youtube', { phase: 'failed', message: error.message });
+          await new Promise((resolve) => { wake = resolve; });
+          wake = null;
+        }
+      }
+      if (wanted === 'cancel') throw new Error('已取消登录。');
+      if (wanted.startsWith('use:')) browserId = wanted.slice(4);
+      wanted = '';
+    }
+  } finally { youtubeLogin = null; send('login:youtube', { phase: 'end' }); }
+}
+
+// 多个解析同时遇到过期时只刷新一次；刚刷新过就不再重复
+let youtubeRefresh = null, youtubeRefreshedAt = 0;
+function refreshYoutubeLogin() {
+  if (Date.now() - youtubeRefreshedAt < 10 * 60000) return Promise.resolve(true);
+  youtubeRefresh ||= (async () => {
+    const cookies = await browserLogin.refreshYoutube(browserLoginDir(), getSettings());
+    if (!cookies) return false;
+    await replaceLogin('youtube', cookieImport.youtubeCookies(cookies));
+    youtubeRefreshedAt = Date.now();
+    return true;
+  })().catch(() => false).finally(() => { youtubeRefresh = null; });
+  return youtubeRefresh;
 }
 
 function openLogin(platform) {
